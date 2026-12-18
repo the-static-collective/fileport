@@ -1,3 +1,5 @@
+import {isMedia,isArt,projectPlaylist} from "./playlist.js";
+import {mountPlayer} from "./media-player.js";
 import {validateDraft,DRAFT_TTL} from "./share-draft.js";
 const $ = id => document.getElementById(id);
 const state = {
@@ -60,8 +62,54 @@ async function copy(text) {
   }
   toast("Invitation link copied.");
 }
+let trackDetails=new Map(), artId="";
+function selectedFiles(){return [...state.selected].map(id=>state.files.find(f=>f.id===id&&f.state==="approved")).filter(Boolean)}
+function renderPlaylistEditor(){
+  const selected=selectedFiles();
+  const media=selected.filter(f=>isMedia(f.mime_type));
+  const ids=new Set(media.map(f=>f.id));
+  for(const id of trackDetails.keys())if(!ids.has(id))trackDetails.delete(id);
+  const host=$("playlist-tracks"), art=$("playlist-art");
+  $("playlist-editor").hidden=!media.length;
+  host.replaceChildren();art.replaceChildren();
+  for(const [i,f] of media.entries()){
+    const entry=node("div","playlist-edit-row");
+    entry.append(node("strong","",(i+1)+". "+f.display_name));
+    const moves=node("div","media-controls");
+    for(const [delta,label] of [[-1,"Move up"],[1,"Move down"]]){
+      const b=node("button","button small outline",label);b.type="button";
+      b.setAttribute("aria-label",label+" "+f.display_name);
+      b.disabled=i+delta<0||i+delta>=media.length;
+      b.onclick=()=>{
+        const order=[...state.selected], a=order.indexOf(f.id), j=order.indexOf(media[i+delta].id);
+        [order[a],order[j]]=[order[j],order[a]];
+        state.selected=new Set(order);updateSelected();
+      };moves.append(b);
+    }
+    entry.append(moves);
+    const details=node("details","");details.append(node("summary","","Song details (optional)"));
+    const values=trackDetails.get(f.id)||{title:"",artist:"",album:""};trackDetails.set(f.id,values);
+    for(const [key,label] of [["title","Title"],["artist","Artist"],["album","Album"]]){
+      const l=node("label","",label), input=node("input","");
+      input.maxLength=160;input.value=values[key];input.placeholder=key==="title"?f.display_name:"Optional";
+      input.addEventListener("input",()=>{values[key]=input.value});
+      l.append(input);details.append(l);
+    }
+    entry.append(details);host.append(entry);
+  }
+  const none=node("option","","No cover art");none.value="";art.append(none);
+  const images=selected.filter(f=>isArt(f.mime_type));
+  if(!images.some(f=>f.id===artId))artId="";
+  for(const f of images){const o=node("option","",f.display_name);o.value=f.id;art.append(o)}
+  art.value=artId;art.onchange=()=>{artId=art.value};
+}
+function playlistPayload(){
+  const tracks=selectedFiles().filter(f=>isMedia(f.mime_type)).map(f=>({id:f.id,...(trackDetails.get(f.id)||{})}));
+  return tracks.length?{tracks,artworkId:artId||null}:null;
+}
 function updateSelected() {
   $("selected-count").textContent = state.selected.size + (state.selected.size === 1 ? " file selected" : " files selected");
+  renderPlaylistEditor();
 }
 async function checkHealth() {
   try {
@@ -246,8 +294,18 @@ function renderShares() {
     list.append(row);
   }
 }
+let batchBusy=false;
+async function uploadBatch(files){
+  if(batchBusy)return;
+  const queue=Array.from(files||[]),workspace=state.workspace;
+  if(!queue.length)return;
+  batchBusy=true;let completed=0;
+  try{for(const file of queue){if(state.workspace!==workspace||!await upload(file))break;completed++}
+    $("upload-status").textContent=completed+" of "+queue.length+" uploaded. "+(completed===queue.length?"Approve files before sharing.":"Stopped; review remaining files and retry as needed.");
+  }finally{batchBusy=false; $("file-input").disabled=false;}
+}
 async function upload(file) {
-  if (!file) return;
+  if (!file) return false;
   if (!state.workspace) { toast("Select a project workspace.",true); return; }
   if (file.size === 0 || file.size > 25 * 1024 * 1024) { toast("Choose a file between 1 byte and 25 MB.",true); return; }
   const progress = $("upload-progress"), bar = $("upload-progress-bar");
@@ -277,11 +335,13 @@ async function upload(file) {
     message.textContent = "Uploaded. Approve it in the library below when ready.";
     toast("Upload complete. File is staged and private.");
     await Promise.all([loadFiles(),loadActivity()]);
+    return true;
   } catch (e) {
     message.textContent = e.message;
     toast(e.message,true);
+    return false;
   } finally {
-    $("file-input").disabled = false;
+    $("file-input").disabled = batchBusy;
     $("file-input").value = "";
   }
 }
@@ -294,6 +354,8 @@ async function showReceiver(token) {
     $("receive-expiry").textContent = "EXPIRES " + when(data.expiresAt).toUpperCase();
     list.replaceChildren();
     const files = data.files || [];
+    const playlist=data.playlist||projectPlaylist(files,null);
+    if(playlist.tracks.length)mountPlayer(list,playlist);
     stateEl.textContent = files.length ? files.length + (files.length === 1 ? " file is ready." : " files are ready.") : "No approved files available in this invitation.";
     for (const file of files) {
       const item = node("article","receive-item");
@@ -305,19 +367,6 @@ async function showReceiver(token) {
       download.href = "/api/share/file/" + encodeURIComponent(file.id) + "?download=1";
       download.rel = "noreferrer";
       actions.append(download);
-      if (/^(video\/(mp4|webm)|audio\/(mpeg|mp4|ogg|wav))$/.test(file.type)) {
-        const button = node("button","button outline","Watch / listen");
-        button.type = "button";
-        button.addEventListener("click", () => {
-          let media = item.querySelector(".preview");
-          if (media) { media.remove(); button.textContent = "Watch / listen"; return; }
-          media = node(file.type.startsWith("video/") ? "video" : "audio","preview");
-          media.controls = true; media.preload = "metadata"; media.playsInline = true;
-          media.src = "/api/share/file/" + encodeURIComponent(file.id);
-          item.append(media); button.textContent = "Close player";
-        });
-        actions.append(button);
-      }
       row.append(actions); item.append(row); list.append(item);
     }
   } catch (e) {
@@ -421,10 +470,10 @@ function bindEvents() {
   });
   $("dropzone").addEventListener("click",event => { if (event.target !== $("file-input")) $("file-input").click(); });
   $("dropzone").addEventListener("keydown",e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file-input").click(); } });
-  $("file-input").addEventListener("change",e => upload(e.target.files?.[0]));
+  $("file-input").addEventListener("change",e => uploadBatch(e.target.files));
   for (const type of ["dragenter","dragover"]) $("dropzone").addEventListener(type,e => {e.preventDefault(); $("dropzone").classList.add("over");});
   for (const type of ["dragleave","drop"]) $("dropzone").addEventListener(type,e => {e.preventDefault(); $("dropzone").classList.remove("over");});
-  $("dropzone").addEventListener("drop", e => upload(e.dataTransfer?.files?.[0]));
+  $("dropzone").addEventListener("drop", e => uploadBatch(e.dataTransfer?.files));
   $("refresh-library").addEventListener("click",async () => {
     try { await Promise.all([loadFiles(),loadShares(),loadActivity()]); toast("Workbench refreshed."); }
     catch (e) { toast(e.message,true); }
@@ -436,7 +485,7 @@ function bindEvents() {
     button.disabled = true;
     try {
       const data = await api("/api/admin/shares", { method:"POST", owner:true,
-        data:{workspace:state.workspace,title:$("share-title").value.trim(),hours:Number($("share-hours").value),fileIds:[...state.selected]} });
+        data:{workspace:state.workspace,title:$("share-title").value.trim(),hours:Number($("share-hours").value),fileIds:[...state.selected],playlist:playlistPayload()} });
       showNewLink(data.token);
       state.selected.clear(); updateSelected(); renderFiles();
       await Promise.all([loadShares(),loadActivity()]);
