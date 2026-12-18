@@ -113,7 +113,7 @@
             <p class="muted">Drop one or more files here or choose them. Nothing becomes shareable until you approve it.</p>
             <div id="dropzone" class="dropzone" role="button" tabindex="0" aria-label="Choose files to upload">
               <div class="upload-icon" aria-hidden="true">↑</div>
-              <strong>Drop it here</strong><span>or click to browse</span><small>Up to 25 MB per file in this pilot</small>
+              <strong>Drop it here</strong><span>or click to browse</span><small>Up to 512 MiB per file</small>
               <input type="file" id="file-input" multiple hidden>
             </div>
             <div class="upload-progress" id="upload-progress" hidden><div id="upload-progress-bar"></div></div>
@@ -135,7 +135,7 @@
                 <option value="720">30 days</option>
               </select>
               <div class="selected-count"><span id="selected-count">0 files selected</span><span>APPROVED ONLY</span></div>
-              <section id="playlist-editor" hidden aria-label="Playlist order and details"><h4>Playlist</h4><p class="muted">Files play in this order. Change the order or add optional song details and cover art.</p><div id="playlist-tracks"></div><label for="playlist-art">Cover art (optional selected image)</label><select id="playlist-art"></select></section><button type="submit" class="button primary block">Make private link <span aria-hidden="true">↗</span></button>
+              <section id="playlist-editor" hidden aria-label="Playlist order and details"><h4>Playlist</h4><p class="muted">Files play in this order. Change the order or add optional song details and cover art.</p><div id="playlist-tracks"></div><label for="playlist-art">Cover art (optional override; embedded MP3 artwork used automatically)</label><select id="playlist-art"></select></section><button type="submit" class="button primary block">Make private link <span aria-hidden="true">↗</span></button>
             </form>
             <div id="new-share" class="new-share" hidden>
               <p class="overline">YOUR LINK IS READY</p>
