@@ -37,11 +37,11 @@ export function projectPlaylist(files, saved) {
   for(const t of Array.isArray(saved?.tracks)?saved.tracks:[]){
     const f=available.get(t?.id);
     if(!f)continue;
-    tracks.push({...f,title:typeof t.title==="string"&&t.title.trim()?t.title:f.name,
-      artist:typeof t.artist==="string"?t.artist:"",album:typeof t.album==="string"?t.album:""});
+    tracks.push({...f,title:typeof t.title==="string"&&t.title.trim()?t.title:(f.metadata?.title||f.name),
+      artist:typeof t.artist==="string"?t.artist:(f.metadata?.artist||""),album:typeof t.album==="string"?t.album:(f.metadata?.album||"")});
     available.delete(f.id);
   }
-  for(const f of available.values())tracks.push({...f,title:f.name,artist:"",album:""});
+  for(const f of available.values())tracks.push({...f,title:f.metadata?.title||f.name,artist:f.metadata?.artist||"",album:f.metadata?.album||""});
   const artwork=files.find(f=>f.id===saved?.artworkId&&isArt(f.type))||null;
   return {tracks,artwork};
 }
