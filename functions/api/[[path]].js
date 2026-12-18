@@ -1,3 +1,4 @@
+import { validatePlaylist, projectPlaylist } from "../../public/playlist.js";
 import { wallet } from "../../lib/link-wallet.js";
 import { neon } from "@neondatabase/serverless";
 import {
@@ -38,7 +39,7 @@ async function authorizedShare(sql, token) {
   if (!validToken(token)) return null;
   const hash = await sha256(token);
   const rows = await sql.query(
-    "SELECT id,workspace_id,title,expires_at FROM public.fileport_shares WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > now() LIMIT 1",
+    "SELECT id,workspace_id,title,expires_at,to_jsonb(fileport_shares)->'playlist' AS playlist FROM public.fileport_shares WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > now() LIMIT 1",
     [hash]
   );
   return rows[0] || null;
@@ -56,7 +57,8 @@ async function handleShareOpen(request, env, sql) {
   await logEvent(sql, "share_viewed", share.workspace_id, share.id);
   return json({
     title: share.title, expiresAt: share.expires_at,
-    files: files.map(f => ({ ...f, size: Number(f.size) }))
+    files: files.map(f => ({ ...f, size: Number(f.size) })),
+    playlist: projectPlaylist(files.map(f => ({ ...f, size: Number(f.size) })), share.playlist)
   }, 200, { "Set-Cookie": shareCookie(data.token, secondsUntil(share.expires_at)) });
 }
 async function handleShareFile(request, env, sql, fileId) {
@@ -223,13 +225,21 @@ async function handleOwner(request, env, sql, pathname, url) {
     if (!workspaces.length) return error("Workspace not found", 404);
     const ws = workspaces[0];
     const picked = await sql.query(
-      "SELECT id FROM public.fileport_files WHERE workspace_id=$1 AND state='approved' AND id=ANY(string_to_array($2, ',')::uuid[])",
+      "SELECT id,mime_type AS type FROM public.fileport_files WHERE workspace_id=$1 AND state='approved' AND id=ANY(string_to_array($2, ',')::uuid[])",
       [ws.id, fileIds.join(",")]
     );
     if (picked.length !== fileIds.length) return error("Every file must be approved within this workspace", 409);
+    let playlist = null;
+    if (d.playlist !== undefined && d.playlist !== null) {
+      try { playlist = validatePlaylist(d.playlist, picked); }
+      catch (e) { return error(e.message); }
+    }
     const token = generateToken();
     const hash = await sha256(token);
-    const shares = await sql.query(
+    const shares = playlist ? await sql.query(
+      "INSERT INTO public.fileport_shares(workspace_id,token_hash,title,expires_at,playlist) VALUES($1,$2,$3,now()+($4::integer * interval '1 hour'),$5::jsonb) RETURNING id,expires_at",
+      [ws.id, hash, d.title.trim(), hours, JSON.stringify(playlist)]
+    ) : await sql.query(
       "INSERT INTO public.fileport_shares(workspace_id,token_hash,title,expires_at) VALUES($1,$2,$3,now()+($4::integer * interval '1 hour')) RETURNING id,expires_at",
       [ws.id, hash, d.title.trim(), hours]
     );
