@@ -170,3 +170,15 @@ input:disabled,select:disabled { opacity: .65; }
 #wallet-panel{margin:1rem 0}.wallet-row{padding:12px 0;border-top:1px solid var(--line,#ddd);display:flex;gap:12px;align-items:center;flex-wrap:wrap}.wallet-row .file-info{flex:1;min-width:140px;overflow-wrap:anywhere}.wallet-actions{display:flex;flex-wrap:wrap;gap:6px}#wallet-panel input:not([type=checkbox]){width:100%;box-sizing:border-box}#wallet-panel #wallet-search{margin:12px 0}
 
 .pocket-card{margin:16px 0}.pocket-card [hidden]{display:none!important}#capture-notice{margin-top:10px;padding:12px;border:1px solid var(--line);border-radius:8px}#capture-status{overflow-wrap:anywhere}
+
+/* FILEPORT 006 — listening is a first-class delivery, not another entrance. */
+.media-deck{border:1px solid #c6d5ca;border-radius:16px;padding:clamp(14px,3vw,25px);margin:0 0 20px;background:#f4f8f3;color:#214535;min-width:0}
+.media-deck-head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:14px}
+.media-cover{width:clamp(84px,25vw,170px);aspect-ratio:1;object-fit:cover;border-radius:10px}
+.media-info{flex:1;min-width:130px;overflow-wrap:anywhere}.media-info h3{margin:0}
+.media-slot audio,.media-slot video{display:block;width:100%;max-height:65vh;margin:10px 0}
+.media-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.media-queue{padding-left:24px;margin:10px 0}.media-queue li{padding:4px 0;overflow-wrap:anywhere}
+.media-queue li small{display:block}.media-queue button[aria-current="true"]{font-weight:700;text-decoration:underline}
+.playlist-edit-row{padding:10px 0;border-bottom:1px solid #c6d5ca;overflow-wrap:anywhere}
+.playlist-edit-row summary{cursor:pointer}.playlist-edit-row input{width:100%}
