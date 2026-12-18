@@ -22,7 +22,7 @@ function endText(a,start,enc){
   return -1;
 }
 function picture(a){
-  const enc=a[0],e=a.indexOf(0,1);if(enc>3||e<0||e+2>=a.length)return null;
+  const enc=a[0],e=a.indexOf(0,1);if(enc>3||e<0||e>64||e+2>=a.length)return null;
   const mime=ascii(a,1,e-1).toLowerCase(),kind=a[e+1],p=endText(a,e+2,enc);
   if(p<0||p>=a.length||a.length-p>2*1024*1024)return null;
   const bytes=a.slice(p);
