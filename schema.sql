@@ -57,3 +57,6 @@ CREATE TABLE IF NOT EXISTS public.fileport_link_wallets (
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 REVOKE ALL ON public.fileport_link_wallets FROM PUBLIC;
+
+-- Optional playlist order and metadata (migration 004).
+ALTER TABLE public.fileport_shares ADD COLUMN IF NOT EXISTS playlist jsonb CHECK (playlist IS NULL OR jsonb_typeof(playlist) = 'object');
