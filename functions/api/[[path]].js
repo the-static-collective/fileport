@@ -1,3 +1,5 @@
+import {handleLarge,LARGE_MAX} from "../../lib/large-upload.js";
+import {cleanMediaMetadata} from "../../public/media-tags.js";
 import { validatePlaylist, projectPlaylist } from "../../public/playlist.js";
 import { wallet } from "../../lib/link-wallet.js";
 import { neon } from "@neondatabase/serverless";
@@ -51,7 +53,7 @@ async function handleShareOpen(request, env, sql) {
   const share = data && await authorizedShare(sql, data.token);
   if (!share) return error("Link not found or expired", 404);
   const files = await sql.query(
-    "SELECT f.id,f.display_name AS name,f.mime_type AS type,f.bytes AS size FROM public.fileport_files f JOIN public.fileport_share_files sf ON sf.file_id=f.id WHERE sf.share_id=$1 AND f.state='approved' ORDER BY f.display_name",
+    "SELECT f.id,f.display_name AS name,f.mime_type AS type,f.bytes AS size,to_jsonb(f)->'media_metadata' AS metadata FROM public.fileport_files f JOIN public.fileport_share_files sf ON sf.file_id=f.id WHERE sf.share_id=$1 AND f.state='approved' ORDER BY f.display_name",
     [share.id]
   );
   await logEvent(sql, "share_viewed", share.workspace_id, share.id);
@@ -121,13 +123,14 @@ async function handleOwner(request, env, sql, pathname, url) {
     return error("Owner login required", 401);
   }
 
+  if (pathname.startsWith("/api/admin/large/")) return handleLarge(request,env,sql,pathname,url,body,logEvent);
   if (pathname === "/api/admin/status" && request.method === "GET") {
     await sql.query("SELECT 1");
     // Opening the workbench only requires authorized access to metadata.
     // Bucket-wide listing is not needed to list workspaces or share existing files.
     // Actual object reads/writes retain their existing provider and error checks.
     return json({
-      ok: true, maxUploadBytes: MAX_UPLOAD_BYTES, primaryProvider: "neon",
+      ok: true, maxUploadBytes: LARGE_MAX, singleRequestBytes: MAX_UPLOAD_BYTES, primaryProvider: "neon",
       uploadProvider: writeProvider(env), r2Available: Boolean(env.FILEPORT_BUCKET),
       storageVerified: false
     });
@@ -149,7 +152,7 @@ async function handleOwner(request, env, sql, pathname, url) {
     const slug = url.searchParams.get("workspace");
     if (!validSlug(slug)) return error("Workspace required");
     const rows = await sql.query(
-      "SELECT f.id,f.storage_provider,f.display_name,f.mime_type,f.bytes,f.state,f.created_at FROM public.fileport_files f JOIN public.fileport_workspaces w ON w.id=f.workspace_id WHERE w.slug=$1 ORDER BY f.created_at DESC LIMIT 300",
+      "SELECT f.id,f.storage_provider,f.display_name,f.mime_type,f.bytes,f.state,f.created_at,to_jsonb(f)->'media_metadata' AS metadata FROM public.fileport_files f JOIN public.fileport_workspaces w ON w.id=f.workspace_id WHERE w.slug=$1 ORDER BY f.created_at DESC LIMIT 300",
       [slug]
     );
     return json({ files: rows.map(x => ({ ...x, bytes: Number(x.bytes) })) });
@@ -171,6 +174,7 @@ async function handleOwner(request, env, sql, pathname, url) {
     const bytes = await request.arrayBuffer();
     if (bytes.byteLength === 0 || bytes.byteLength > MAX_UPLOAD_BYTES) return error("File must be between 1 byte and 25 MB", 413);
     const type = mimeType(request.headers.get("Content-Type"));
+    let metadata={};try{const header=request.headers.get("X-Media-Metadata");if(header&&header.length<=8192)metadata=cleanMediaMetadata(JSON.parse(decodeURIComponent(header)))}catch{}
     const provider = writeProvider(env); // Neon by default; R2 only when explicitly selected and bound.
     const key = "workspaces/" + slug + "/" + crypto.randomUUID() + "/" + name.replace(/[^a-zA-Z0-9._-]/g, "_");
     try {
@@ -180,7 +184,10 @@ async function handleOwner(request, env, sql, pathname, url) {
       return error("Private storage upload failed", 503);
     }
     try {
-      const rows = await sql.query(
+      const rows = Object.keys(metadata).length ? await sql.query(
+        "INSERT INTO public.fileport_files(workspace_id,storage_provider,storage_key,display_name,mime_type,bytes,media_metadata) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) RETURNING id,display_name,storage_provider,state,bytes",
+        [ws.id, provider, key, name, type, bytes.byteLength,JSON.stringify(metadata)]
+      ) : await sql.query(
         "INSERT INTO public.fileport_files(workspace_id,storage_provider,storage_key,display_name,mime_type,bytes) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,display_name,storage_provider,state,bytes",
         [ws.id, provider, key, name, type, bytes.byteLength]
       );
@@ -212,7 +219,7 @@ async function handleOwner(request, env, sql, pathname, url) {
     return json({ shares: rows });
   }
   if (pathname === "/api/admin/shares" && request.method === "POST") {
-    const d = await body(request);
+    let d;try{d=await readObject(request,65536)}catch{return error("Invalid invitation details")};
     const fileIds = Array.isArray(d?.fileIds) ? [...new Set(d.fileIds)] : [];
     const hours = Number(d?.hours);
     if (!validSlug(d?.workspace) || typeof d?.title !== "string" ||
