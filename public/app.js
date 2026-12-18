@@ -1,3 +1,4 @@
+import {fileManifest,savedOffset,PART_BYTES} from "./upload-resume.js";
 import {localTags,cleanMediaMetadata} from "./media-tags.js";
 import {isMedia,isArt,projectPlaylist} from "./playlist.js";
 import {mountPlayer} from "./media-player.js";
@@ -303,38 +304,89 @@ async function uploadBatch(files){
   if(!queue.length)return;
   batchBusy=true;let completed=0;
   try{for(const file of queue){if(state.workspace!==workspace||!await upload(file))break;completed++}
-    $("upload-status").textContent=completed+" of "+queue.length+" uploaded. "+(completed===queue.length?"Approve files before sharing.":"Stopped; review remaining files and retry as needed.");
+    if(completed===queue.length)$("upload-status").textContent=completed+" of "+queue.length+" uploaded. Approve files before sharing.";
+    else $("upload-status").textContent=completed+" of "+queue.length+" uploaded. "+$("upload-status").textContent;
   }finally{batchBusy=false; $("file-input").disabled=false;}
 }
 async function uploadLarge(file,type,metadata,bar,message){
-  const workspace=state.workspace,key=state.key;
-  const started=await api("/api/admin/large/start",{method:"POST",owner:true,data:{workspace,name:file.name,type,bytes:file.size,metadata}});
-  const id=encodeURIComponent(started.id),partBytes=started.partBytes;
-  if(partBytes!==8*1024*1024)throw Error("Unexpected upload part size");
-  let finishing=false;
+  const workspace=state.workspace,key=state.key,authMode=state.authMode;
+  const checkOwner=()=>{if(state.workspace!==workspace||state.key!==key||state.authMode!==authMode||!authMode)throw Error("Workspace or owner changed; select the file again to resume")};
+  const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  message.textContent="Checking file identity…";
+  const manifest=await fileManifest(file,(done,total)=>{
+    checkOwner();message.textContent="Checking file identity… "+Math.floor(100*done/total)+"%";
+  });
+  checkOwner();
+  const storageKey="fileport.upload.v1."+workspace+"."+manifest.fingerprint;
+  let proposed=crypto.randomUUID();
+  try{const stored=localStorage.getItem(storageKey);if(/^[0-9a-f-]{36}$/i.test(stored||""))proposed=stored;
+    localStorage.setItem(storageKey,proposed)}catch{}
+  const begin=()=>api("/api/admin/large/start",{method:"POST",owner:true,data:{id:proposed,workspace,name:file.name,type,bytes:file.size,metadata,...manifest}});
+  let started;
+  try{started=await begin()}catch{checkOwner();started=await begin()}
+  const id=encodeURIComponent(started.id);
+  try{localStorage.setItem(storageKey,started.id)}catch{}
+  function verified(r){
+    if(r.id!==started.id||r.fingerprint!==manifest.fingerprint||r.bytes!==file.size||r.partBytes!==PART_BYTES)throw Error("Saved upload identity mismatch");
+    savedOffset(file.size,r.received);return r;
+  }
+  function complete(r){
+    verified(r);if(r.state!=="complete")throw Error("Upload completion not confirmed");
+    try{localStorage.removeItem(storageKey)}catch{}
+    return r;
+  }
+  const refresh=async()=>{checkOwner();return verified(await api("/api/admin/large/status?id="+id,{owner:true}))};
+  let checkpoint=verified(started);
+  if(checkpoint.state==="complete")return complete(checkpoint);
+  const showProgress=()=>{bar.style.width=(100*savedOffset(file.size,checkpoint.received)/file.size)+"%"};
+  showProgress();
+  if(checkpoint.received)message.textContent="Resuming "+checkpoint.name+" from "+size(savedOffset(file.size,checkpoint.received))+"…";
+  const count=Math.ceil(file.size/PART_BYTES);
   try{
-    for(let offset=0,n=1;offset<file.size;offset+=partBytes,n++){
-      if(state.workspace!==workspace||state.key!==key)throw Error("Workspace or owner changed; upload stopped");
-      const part=file.slice(offset,Math.min(offset+partBytes,file.size));
-      await new Promise((resolve,reject)=>{
-        const xhr=new XMLHttpRequest();
-        xhr.open("PUT","/api/admin/large/part?id="+id+"&number="+n);
-        if(key)xhr.setRequestHeader("Authorization","Bearer "+key);else xhr.withCredentials=true;
-        xhr.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(100*(offset+e.loaded)/file.size)+"%"};
-        xhr.onload=()=>{if(xhr.status>=200&&xhr.status<300)resolve();else{let d={};try{d=JSON.parse(xhr.responseText)}catch{}reject(Error(d.error||"Part failed ("+xhr.status+")"))}};
-        xhr.onerror=()=>reject(Error("Network error during file transfer"));
-        xhr.send(part);
-      });
-      bar.style.width=(100*Math.min(offset+partBytes,file.size)/file.size)+"%";
+    while(checkpoint.received<count){
+      checkOwner();
+      if(checkpoint.state==="aborting")throw Error("Upload discard is unresolved");
+      if(checkpoint.state==="busy"&&(!checkpoint.leaseUntil||Date.parse(checkpoint.leaseUntil)>Date.now()))throw Error("A previous part is still settling. Select the same file again after its lease expires (up to 10 minutes)");
+      const n=checkpoint.received+1,offset=(n-1)*PART_BYTES,part=file.slice(offset,offset+PART_BYTES);
+      let transferred=false,lastError;
+      for(let attempt=0;attempt<3;attempt++){
+        checkOwner();
+        try{
+          await new Promise((resolve,reject)=>{
+            const xhr=new XMLHttpRequest();
+            xhr.open("PUT","/api/admin/large/part?id="+id+"&number="+n);
+            if(key)xhr.setRequestHeader("Authorization","Bearer "+key);else xhr.withCredentials=true;
+            xhr.timeout=120000;
+            xhr.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(100*(offset+e.loaded)/file.size)+"%"};
+            xhr.onload=()=>{if(xhr.status>=200&&xhr.status<300)resolve();else{let d={};try{d=JSON.parse(xhr.responseText)}catch{}reject(Error(d.error||"Part failed ("+xhr.status+")"))}};
+            xhr.onerror=xhr.ontimeout=xhr.onabort=()=>reject(Error("Connection interrupted"));
+            xhr.send(part);
+          });
+          checkpoint={...checkpoint,received:n,state:"open"};transferred=true;break;
+        }catch(e){
+          lastError=e;await pause(700*(attempt+1));checkOwner();
+          try{checkpoint=await refresh()}catch{continue}
+          if(checkpoint.state==="complete")return complete(checkpoint);
+          if(checkpoint.received>=n){transferred=true;break}
+          if(checkpoint.state!=="open"&&!(checkpoint.state==="busy"&&checkpoint.leaseUntil&&Date.parse(checkpoint.leaseUntil)<=Date.now()))break;
+        }
+      }
+      showProgress();
+      if(!transferred)throw lastError||Error("Part not confirmed");
+      message.textContent="Uploaded "+size(savedOffset(file.size,checkpoint.received))+" of "+size(file.size);
     }
-    finishing=true;message.textContent="Assembling and checking "+file.name+"…";
+    checkOwner();message.textContent="Assembling and checking "+file.name+"…";
     let result;
     try{result=await api("/api/admin/large/finish?id="+id,{method:"POST",owner:true})}
-    catch{result=await api("/api/admin/large/finish?id="+id,{method:"POST",owner:true})}
-    return result;
+    catch(e){
+      const r=await refresh();
+      if(r.state==="complete")return complete(r);
+      throw e;
+    }
+    return complete(result);
   }catch(e){
-    if(!finishing)await api("/api/admin/large/abort?id="+id,{method:"POST",owner:true}).catch(()=>{});
-    throw Error(e.message+(finishing?" — finalization needs review; upload ID "+started.id:""));
+    // Do not abort when the network fails. Storage and database retain verified parts.
+    throw Error(e.message+" — Select the same file in this workspace to resume; confirmed parts are kept.");
   }
 }
 async function upload(file) {
