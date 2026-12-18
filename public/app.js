@@ -1,3 +1,4 @@
+import {localTags,cleanMediaMetadata} from "./media-tags.js";
 import {isMedia,isArt,projectPlaylist} from "./playlist.js";
 import {mountPlayer} from "./media-player.js";
 import {validateDraft,DRAFT_TTL} from "./share-draft.js";
@@ -88,7 +89,7 @@ function renderPlaylistEditor(){
     }
     entry.append(moves);
     const details=node("details","");details.append(node("summary","","Song details (optional)"));
-    const values=trackDetails.get(f.id)||{title:"",artist:"",album:""};trackDetails.set(f.id,values);
+    const values=trackDetails.get(f.id)||{title:"",artist:"",album:"",...cleanMediaMetadata(f.metadata)};trackDetails.set(f.id,values);
     for(const [key,label] of [["title","Title"],["artist","Artist"],["album","Album"]]){
       const l=node("label","",label), input=node("input","");
       input.maxLength=160;input.value=values[key];input.placeholder=key==="title"?f.display_name:"Optional";
@@ -97,7 +98,7 @@ function renderPlaylistEditor(){
     }
     entry.append(details);host.append(entry);
   }
-  const none=node("option","","No cover art");none.value="";art.append(none);
+  const none=node("option","","Use embedded song artwork when available");none.value="";art.append(none);
   const images=selected.filter(f=>isArt(f.mime_type));
   if(!images.some(f=>f.id===artId))artId="";
   for(const f of images){const o=node("option","",f.display_name);o.value=f.id;art.append(o)}
@@ -224,7 +225,8 @@ function renderFiles() {
     });
     const icon = node("span","file-icon",file.mime_type.startsWith("video/") ? "▶" : "↳");
     const info = node("div","file-info");
-    info.append(node("strong","",file.display_name));
+    info.append(node("strong","",file.metadata?.title||file.display_name));
+    if(file.metadata?.artist||file.metadata?.album)info.append(node("small","muted",[file.metadata.artist,file.metadata.album].filter(Boolean).join(" · ")));
     info.append(node("small","",size(file.bytes) + " · " + when(file.created_at) + " · " + (file.storage_provider || "unknown").toUpperCase()));
     const actions = node("div","file-actions");
     const pill = node("span","pill " + file.state,file.state.toUpperCase());
@@ -304,21 +306,56 @@ async function uploadBatch(files){
     $("upload-status").textContent=completed+" of "+queue.length+" uploaded. "+(completed===queue.length?"Approve files before sharing.":"Stopped; review remaining files and retry as needed.");
   }finally{batchBusy=false; $("file-input").disabled=false;}
 }
+async function uploadLarge(file,type,metadata,bar,message){
+  const workspace=state.workspace,key=state.key;
+  const started=await api("/api/admin/large/start",{method:"POST",owner:true,data:{workspace,name:file.name,type,bytes:file.size,metadata}});
+  const id=encodeURIComponent(started.id),partBytes=started.partBytes;
+  if(partBytes!==8*1024*1024)throw Error("Unexpected upload part size");
+  let finishing=false;
+  try{
+    for(let offset=0,n=1;offset<file.size;offset+=partBytes,n++){
+      if(state.workspace!==workspace||state.key!==key)throw Error("Workspace or owner changed; upload stopped");
+      const part=file.slice(offset,Math.min(offset+partBytes,file.size));
+      await new Promise((resolve,reject)=>{
+        const xhr=new XMLHttpRequest();
+        xhr.open("PUT","/api/admin/large/part?id="+id+"&number="+n);
+        if(key)xhr.setRequestHeader("Authorization","Bearer "+key);else xhr.withCredentials=true;
+        xhr.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(100*(offset+e.loaded)/file.size)+"%"};
+        xhr.onload=()=>{if(xhr.status>=200&&xhr.status<300)resolve();else{let d={};try{d=JSON.parse(xhr.responseText)}catch{}reject(Error(d.error||"Part failed ("+xhr.status+")"))}};
+        xhr.onerror=()=>reject(Error("Network error during file transfer"));
+        xhr.send(part);
+      });
+      bar.style.width=(100*Math.min(offset+partBytes,file.size)/file.size)+"%";
+    }
+    finishing=true;message.textContent="Assembling and checking "+file.name+"…";
+    let result;
+    try{result=await api("/api/admin/large/finish?id="+id,{method:"POST",owner:true})}
+    catch{result=await api("/api/admin/large/finish?id="+id,{method:"POST",owner:true})}
+    return result;
+  }catch(e){
+    if(!finishing)await api("/api/admin/large/abort?id="+id,{method:"POST",owner:true}).catch(()=>{});
+    throw Error(e.message+(finishing?" — finalization needs review; upload ID "+started.id:""));
+  }
+}
 async function upload(file) {
   if (!file) return false;
   if (!state.workspace) { toast("Select a project workspace.",true); return; }
-  if (file.size === 0 || file.size > 25 * 1024 * 1024) { toast("Choose a file between 1 byte and 25 MB.",true); return; }
+  if (file.size === 0 || file.size > 512 * 1024 * 1024) { toast("Choose a file between 1 byte and 512 MiB.",true); return false; }
   const progress = $("upload-progress"), bar = $("upload-progress-bar");
   const message = $("upload-status");
   $("file-input").disabled = true;
   progress.hidden = false; bar.style.width = "0%"; message.textContent = "Uploading " + file.name + "…";
   try {
-    await new Promise((resolve,reject) => {
+    const metadata=await localTags(file);
+    const type=file.type||(/\.mp3$/i.test(file.name)?"audio/mpeg":"application/octet-stream");
+    if(file.size>25*1024*1024)await uploadLarge(file,type,metadata,bar,message);
+    else await new Promise((resolve,reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("PUT","/api/admin/upload?workspace=" + encodeURIComponent(state.workspace));
       if (state.key) xhr.setRequestHeader("Authorization","Bearer " + state.key);
       else xhr.withCredentials = true;
-      xhr.setRequestHeader("Content-Type",file.type || "application/octet-stream");
+      xhr.setRequestHeader("Content-Type",type);
+      if(Object.keys(metadata).length)xhr.setRequestHeader("X-Media-Metadata",encodeURIComponent(JSON.stringify(metadata)));
       xhr.setRequestHeader("X-File-Name",encodeURIComponent(file.name));
       xhr.upload.addEventListener("progress", e => {
         if (e.lengthComputable) bar.style.width = Math.min(100,Math.round(e.loaded / e.total * 100)) + "%";
