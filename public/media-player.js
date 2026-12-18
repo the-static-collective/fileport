@@ -1,3 +1,4 @@
+import {remoteID3} from "./media-tags.js";
 import {fileUrl,nextIndex} from "./playlist.js";
 // Adapted from HUMKIN/embed.js: finite ordered queue, explicit first play,
 // previous/next and automatic advance only after a track finishes.
@@ -13,12 +14,24 @@ export function mountPlayer(host, playlist) {
   const panel=make("section","media-deck");
   panel.setAttribute("aria-label","Shared playlist");
   const head=make("div","media-deck-head");
-  if(playlist.artwork){
-    const art=make("img","media-cover");
-    art.alt="Playlist artwork";
-    art.src=fileUrl(playlist.artwork.id);
-    art.addEventListener("error",()=>{art.hidden=true});
-    head.append(art);
+  const art=make("img","media-cover");
+  art.alt="Track or playlist artwork";art.hidden=true;
+  art.addEventListener("error",()=>{art.hidden=true});
+  head.append(art);
+  let artUrl=null, artRequest=null;
+  function setArt(t,active){
+    artRequest?.abort();artRequest=null;
+    if(artUrl){URL.revokeObjectURL(artUrl);artUrl=null}
+    art.hidden=true;art.removeAttribute("src");
+    if(playlist.artwork){art.src=fileUrl(playlist.artwork.id);art.hidden=false;return}
+    if(t.type!=="audio/mpeg")return;
+    const req=new AbortController();artRequest=req;
+    remoteID3(fileUrl(t.id),req.signal).then(result=>{
+      if(req.signal.aborted||active!==media||!result)return;
+      if(!t.title||t.title===t.name)title.textContent=result.tags.title||t.name;
+      if(!t.artist&&!t.album)meta.textContent=[result.tags.artist,result.tags.album].filter(Boolean).join(" · ");
+      if(result.artwork){artUrl=URL.createObjectURL(new Blob([result.artwork.bytes],{type:result.artwork.mime}));art.src=artUrl;art.hidden=false}
+    }).catch(()=>{});
   }
   const info=make("div","media-info");
   const title=make("h3",""),meta=make("p","muted"),count=make("p","muted");
@@ -59,7 +72,7 @@ export function mountPlayer(host, playlist) {
     buttons.forEach((b,j)=>b.setAttribute("aria-current",String(j===i)));
     prev.disabled=i===0;next.disabled=i===tracks.length-1;
     const active=make(t.type.startsWith("video/")?"video":"audio","preview");
-    media=active;active.controls=true;active.playsInline=true;active.preload="metadata";
+    media=active;setArt(t,active);active.controls=true;active.playsInline=true;active.preload="metadata";
     active.addEventListener("play",()=>{if(active===media){finished=false;play.textContent="Pause";status.textContent="Playing "+t.title}});
     active.addEventListener("pause",()=>{if(active===media)play.textContent="Play"});
     active.addEventListener("error",()=>{if(active===media)status.textContent="File unavailable or unsupported. Check the invitation, download, or choose another track."});
