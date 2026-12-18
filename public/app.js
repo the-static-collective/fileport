@@ -1,3 +1,7 @@
+import {fileManifest,savedOffset,PART_BYTES} from "./upload-resume.js";
+import {localTags,cleanMediaMetadata} from "./media-tags.js";
+import {isMedia,isArt,projectPlaylist} from "./playlist.js";
+import {mountPlayer} from "./media-player.js";
 import {validateDraft,DRAFT_TTL} from "./share-draft.js";
 const $ = id => document.getElementById(id);
 const state = {
@@ -60,8 +64,54 @@ async function copy(text) {
   }
   toast("Invitation link copied.");
 }
+let trackDetails=new Map(), artId="";
+function selectedFiles(){return [...state.selected].map(id=>state.files.find(f=>f.id===id&&f.state==="approved")).filter(Boolean)}
+function renderPlaylistEditor(){
+  const selected=selectedFiles();
+  const media=selected.filter(f=>isMedia(f.mime_type));
+  const ids=new Set(media.map(f=>f.id));
+  for(const id of trackDetails.keys())if(!ids.has(id))trackDetails.delete(id);
+  const host=$("playlist-tracks"), art=$("playlist-art");
+  $("playlist-editor").hidden=!media.length;
+  host.replaceChildren();art.replaceChildren();
+  for(const [i,f] of media.entries()){
+    const entry=node("div","playlist-edit-row");
+    entry.append(node("strong","",(i+1)+". "+f.display_name));
+    const moves=node("div","media-controls");
+    for(const [delta,label] of [[-1,"Move up"],[1,"Move down"]]){
+      const b=node("button","button small outline",label);b.type="button";
+      b.setAttribute("aria-label",label+" "+f.display_name);
+      b.disabled=i+delta<0||i+delta>=media.length;
+      b.onclick=()=>{
+        const order=[...state.selected], a=order.indexOf(f.id), j=order.indexOf(media[i+delta].id);
+        [order[a],order[j]]=[order[j],order[a]];
+        state.selected=new Set(order);updateSelected();
+      };moves.append(b);
+    }
+    entry.append(moves);
+    const details=node("details","");details.append(node("summary","","Song details (optional)"));
+    const values=trackDetails.get(f.id)||{title:"",artist:"",album:"",...cleanMediaMetadata(f.metadata)};trackDetails.set(f.id,values);
+    for(const [key,label] of [["title","Title"],["artist","Artist"],["album","Album"]]){
+      const l=node("label","",label), input=node("input","");
+      input.maxLength=160;input.value=values[key];input.placeholder=key==="title"?f.display_name:"Optional";
+      input.addEventListener("input",()=>{values[key]=input.value});
+      l.append(input);details.append(l);
+    }
+    entry.append(details);host.append(entry);
+  }
+  const none=node("option","","Use embedded song artwork when available");none.value="";art.append(none);
+  const images=selected.filter(f=>isArt(f.mime_type));
+  if(!images.some(f=>f.id===artId))artId="";
+  for(const f of images){const o=node("option","",f.display_name);o.value=f.id;art.append(o)}
+  art.value=artId;art.onchange=()=>{artId=art.value};
+}
+function playlistPayload(){
+  const tracks=selectedFiles().filter(f=>isMedia(f.mime_type)).map(f=>({id:f.id,...(trackDetails.get(f.id)||{})}));
+  return tracks.length?{tracks,artworkId:artId||null}:null;
+}
 function updateSelected() {
   $("selected-count").textContent = state.selected.size + (state.selected.size === 1 ? " file selected" : " files selected");
+  renderPlaylistEditor();
 }
 async function checkHealth() {
   try {
@@ -176,7 +226,8 @@ function renderFiles() {
     });
     const icon = node("span","file-icon",file.mime_type.startsWith("video/") ? "▶" : "↳");
     const info = node("div","file-info");
-    info.append(node("strong","",file.display_name));
+    info.append(node("strong","",file.metadata?.title||file.display_name));
+    if(file.metadata?.artist||file.metadata?.album)info.append(node("small","muted",[file.metadata.artist,file.metadata.album].filter(Boolean).join(" · ")));
     info.append(node("small","",size(file.bytes) + " · " + when(file.created_at) + " · " + (file.storage_provider || "unknown").toUpperCase()));
     const actions = node("div","file-actions");
     const pill = node("span","pill " + file.state,file.state.toUpperCase());
@@ -246,21 +297,117 @@ function renderShares() {
     list.append(row);
   }
 }
+let batchBusy=false;
+async function uploadBatch(files){
+  if(batchBusy)return;
+  const queue=Array.from(files||[]),workspace=state.workspace;
+  if(!queue.length)return;
+  batchBusy=true;let completed=0;
+  try{for(const file of queue){if(state.workspace!==workspace||!await upload(file))break;completed++}
+    if(completed===queue.length)$("upload-status").textContent=completed+" of "+queue.length+" uploaded. Approve files before sharing.";
+    else $("upload-status").textContent=completed+" of "+queue.length+" uploaded. "+$("upload-status").textContent;
+  }finally{batchBusy=false; $("file-input").disabled=false;}
+}
+async function uploadLarge(file,type,metadata,bar,message){
+  const workspace=state.workspace,key=state.key,authMode=state.authMode;
+  const checkOwner=()=>{if(state.workspace!==workspace||state.key!==key||state.authMode!==authMode||!authMode)throw Error("Workspace or owner changed; select the file again to resume")};
+  const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  message.textContent="Checking file identity…";
+  const manifest=await fileManifest(file,(done,total)=>{
+    checkOwner();message.textContent="Checking file identity… "+Math.floor(100*done/total)+"%";
+  });
+  checkOwner();
+  const storageKey="fileport.upload.v1."+workspace+"."+manifest.fingerprint;
+  let proposed=crypto.randomUUID();
+  try{const stored=localStorage.getItem(storageKey);if(/^[0-9a-f-]{36}$/i.test(stored||""))proposed=stored;
+    localStorage.setItem(storageKey,proposed)}catch{}
+  const begin=()=>api("/api/admin/large/start",{method:"POST",owner:true,data:{id:proposed,workspace,name:file.name,type,bytes:file.size,metadata,...manifest}});
+  let started;
+  try{started=await begin()}catch{checkOwner();started=await begin()}
+  const id=encodeURIComponent(started.id);
+  try{localStorage.setItem(storageKey,started.id)}catch{}
+  function verified(r){
+    if(r.id!==started.id||r.fingerprint!==manifest.fingerprint||r.bytes!==file.size||r.partBytes!==PART_BYTES)throw Error("Saved upload identity mismatch");
+    savedOffset(file.size,r.received);return r;
+  }
+  function complete(r){
+    verified(r);if(r.state!=="complete")throw Error("Upload completion not confirmed");
+    try{localStorage.removeItem(storageKey)}catch{}
+    return r;
+  }
+  const refresh=async()=>{checkOwner();return verified(await api("/api/admin/large/status?id="+id,{owner:true}))};
+  let checkpoint=verified(started);
+  if(checkpoint.state==="complete")return complete(checkpoint);
+  const showProgress=()=>{bar.style.width=(100*savedOffset(file.size,checkpoint.received)/file.size)+"%"};
+  showProgress();
+  if(checkpoint.received)message.textContent="Resuming "+checkpoint.name+" from "+size(savedOffset(file.size,checkpoint.received))+"…";
+  const count=Math.ceil(file.size/PART_BYTES);
+  try{
+    while(checkpoint.received<count){
+      checkOwner();
+      if(checkpoint.state==="aborting")throw Error("Upload discard is unresolved");
+      if(checkpoint.state==="busy"&&(!checkpoint.leaseUntil||Date.parse(checkpoint.leaseUntil)>Date.now()))throw Error("A previous part is still settling. Select the same file again after its lease expires (up to 10 minutes)");
+      const n=checkpoint.received+1,offset=(n-1)*PART_BYTES,part=file.slice(offset,offset+PART_BYTES);
+      let transferred=false,lastError;
+      for(let attempt=0;attempt<3;attempt++){
+        checkOwner();
+        try{
+          await new Promise((resolve,reject)=>{
+            const xhr=new XMLHttpRequest();
+            xhr.open("PUT","/api/admin/large/part?id="+id+"&number="+n);
+            if(key)xhr.setRequestHeader("Authorization","Bearer "+key);else xhr.withCredentials=true;
+            xhr.timeout=120000;
+            xhr.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(100*(offset+e.loaded)/file.size)+"%"};
+            xhr.onload=()=>{if(xhr.status>=200&&xhr.status<300)resolve();else{let d={};try{d=JSON.parse(xhr.responseText)}catch{}reject(Error(d.error||"Part failed ("+xhr.status+")"))}};
+            xhr.onerror=xhr.ontimeout=xhr.onabort=()=>reject(Error("Connection interrupted"));
+            xhr.send(part);
+          });
+          checkpoint={...checkpoint,received:n,state:"open"};transferred=true;break;
+        }catch(e){
+          lastError=e;await pause(700*(attempt+1));checkOwner();
+          try{checkpoint=await refresh()}catch{continue}
+          if(checkpoint.state==="complete")return complete(checkpoint);
+          if(checkpoint.received>=n){transferred=true;break}
+          if(checkpoint.state!=="open"&&!(checkpoint.state==="busy"&&checkpoint.leaseUntil&&Date.parse(checkpoint.leaseUntil)<=Date.now()))break;
+        }
+      }
+      showProgress();
+      if(!transferred)throw lastError||Error("Part not confirmed");
+      message.textContent="Uploaded "+size(savedOffset(file.size,checkpoint.received))+" of "+size(file.size);
+    }
+    checkOwner();message.textContent="Assembling and checking "+file.name+"…";
+    let result;
+    try{result=await api("/api/admin/large/finish?id="+id,{method:"POST",owner:true})}
+    catch(e){
+      const r=await refresh();
+      if(r.state==="complete")return complete(r);
+      throw e;
+    }
+    return complete(result);
+  }catch(e){
+    // Do not abort when the network fails. Storage and database retain verified parts.
+    throw Error(e.message+" — Select the same file in this workspace to resume; confirmed parts are kept.");
+  }
+}
 async function upload(file) {
-  if (!file) return;
+  if (!file) return false;
   if (!state.workspace) { toast("Select a project workspace.",true); return; }
-  if (file.size === 0 || file.size > 25 * 1024 * 1024) { toast("Choose a file between 1 byte and 25 MB.",true); return; }
+  if (file.size === 0 || file.size > 512 * 1024 * 1024) { toast("Choose a file between 1 byte and 512 MiB.",true); return false; }
   const progress = $("upload-progress"), bar = $("upload-progress-bar");
   const message = $("upload-status");
   $("file-input").disabled = true;
   progress.hidden = false; bar.style.width = "0%"; message.textContent = "Uploading " + file.name + "…";
   try {
-    await new Promise((resolve,reject) => {
+    const metadata=await localTags(file);
+    const type=file.type||(/\.mp3$/i.test(file.name)?"audio/mpeg":"application/octet-stream");
+    if(file.size>25*1024*1024)await uploadLarge(file,type,metadata,bar,message);
+    else await new Promise((resolve,reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("PUT","/api/admin/upload?workspace=" + encodeURIComponent(state.workspace));
       if (state.key) xhr.setRequestHeader("Authorization","Bearer " + state.key);
       else xhr.withCredentials = true;
-      xhr.setRequestHeader("Content-Type",file.type || "application/octet-stream");
+      xhr.setRequestHeader("Content-Type",type);
+      if(Object.keys(metadata).length)xhr.setRequestHeader("X-Media-Metadata",encodeURIComponent(JSON.stringify(metadata)));
       xhr.setRequestHeader("X-File-Name",encodeURIComponent(file.name));
       xhr.upload.addEventListener("progress", e => {
         if (e.lengthComputable) bar.style.width = Math.min(100,Math.round(e.loaded / e.total * 100)) + "%";
@@ -277,11 +424,13 @@ async function upload(file) {
     message.textContent = "Uploaded. Approve it in the library below when ready.";
     toast("Upload complete. File is staged and private.");
     await Promise.all([loadFiles(),loadActivity()]);
+    return true;
   } catch (e) {
     message.textContent = e.message;
     toast(e.message,true);
+    return false;
   } finally {
-    $("file-input").disabled = false;
+    $("file-input").disabled = batchBusy;
     $("file-input").value = "";
   }
 }
@@ -294,6 +443,8 @@ async function showReceiver(token) {
     $("receive-expiry").textContent = "EXPIRES " + when(data.expiresAt).toUpperCase();
     list.replaceChildren();
     const files = data.files || [];
+    const playlist=data.playlist||projectPlaylist(files,null);
+    if(playlist.tracks.length)mountPlayer(list,playlist);
     stateEl.textContent = files.length ? files.length + (files.length === 1 ? " file is ready." : " files are ready.") : "No approved files available in this invitation.";
     for (const file of files) {
       const item = node("article","receive-item");
@@ -305,19 +456,6 @@ async function showReceiver(token) {
       download.href = "/api/share/file/" + encodeURIComponent(file.id) + "?download=1";
       download.rel = "noreferrer";
       actions.append(download);
-      if (/^(video\/(mp4|webm)|audio\/(mpeg|mp4|ogg|wav))$/.test(file.type)) {
-        const button = node("button","button outline","Watch / listen");
-        button.type = "button";
-        button.addEventListener("click", () => {
-          let media = item.querySelector(".preview");
-          if (media) { media.remove(); button.textContent = "Watch / listen"; return; }
-          media = node(file.type.startsWith("video/") ? "video" : "audio","preview");
-          media.controls = true; media.preload = "metadata"; media.playsInline = true;
-          media.src = "/api/share/file/" + encodeURIComponent(file.id);
-          item.append(media); button.textContent = "Close player";
-        });
-        actions.append(button);
-      }
       row.append(actions); item.append(row); list.append(item);
     }
   } catch (e) {
@@ -421,10 +559,10 @@ function bindEvents() {
   });
   $("dropzone").addEventListener("click",event => { if (event.target !== $("file-input")) $("file-input").click(); });
   $("dropzone").addEventListener("keydown",e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file-input").click(); } });
-  $("file-input").addEventListener("change",e => upload(e.target.files?.[0]));
+  $("file-input").addEventListener("change",e => uploadBatch(e.target.files));
   for (const type of ["dragenter","dragover"]) $("dropzone").addEventListener(type,e => {e.preventDefault(); $("dropzone").classList.add("over");});
   for (const type of ["dragleave","drop"]) $("dropzone").addEventListener(type,e => {e.preventDefault(); $("dropzone").classList.remove("over");});
-  $("dropzone").addEventListener("drop", e => upload(e.dataTransfer?.files?.[0]));
+  $("dropzone").addEventListener("drop", e => uploadBatch(e.dataTransfer?.files));
   $("refresh-library").addEventListener("click",async () => {
     try { await Promise.all([loadFiles(),loadShares(),loadActivity()]); toast("Workbench refreshed."); }
     catch (e) { toast(e.message,true); }
@@ -436,7 +574,7 @@ function bindEvents() {
     button.disabled = true;
     try {
       const data = await api("/api/admin/shares", { method:"POST", owner:true,
-        data:{workspace:state.workspace,title:$("share-title").value.trim(),hours:Number($("share-hours").value),fileIds:[...state.selected]} });
+        data:{workspace:state.workspace,title:$("share-title").value.trim(),hours:Number($("share-hours").value),fileIds:[...state.selected],playlist:playlistPayload()} });
       showNewLink(data.token);
       state.selected.clear(); updateSelected(); renderFiles();
       await Promise.all([loadShares(),loadActivity()]);
