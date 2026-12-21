@@ -13,6 +13,9 @@ CREATE TABLE IF NOT EXISTS public.fileport_files (
  storage_provider text NOT NULL DEFAULT 'neon' CHECK (storage_provider IN ('neon','r2')),
  storage_key text NOT NULL UNIQUE,
  display_name text NOT NULL CHECK (char_length(display_name) BETWEEN 1 AND 255),
+ collection text NOT NULL DEFAULT '' CHECK (char_length(collection) <= 80),
+ tags text[] NOT NULL DEFAULT '{}'::text[] CHECK (cardinality(tags) <= 12),
+ note text NOT NULL DEFAULT '' CHECK (char_length(note) <= 500),
  mime_type text NOT NULL DEFAULT 'application/octet-stream',
  bytes bigint NOT NULL CHECK (bytes BETWEEN 0 AND 26214400),
  state text NOT NULL DEFAULT 'staged' CHECK (state IN ('staged','approved','disabled')),
@@ -42,6 +45,7 @@ CREATE TABLE IF NOT EXISTS public.fileport_events (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS fileport_files_workspace ON public.fileport_files(workspace_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS fileport_files_collection ON public.fileport_files(workspace_id,collection,created_at DESC);
 CREATE INDEX IF NOT EXISTS fileport_shares_workspace ON public.fileport_shares(workspace_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS fileport_events_created ON public.fileport_events(created_at DESC);
 INSERT INTO public.fileport_workspaces(slug,name,description) VALUES

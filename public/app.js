@@ -4,7 +4,7 @@ const state = {
   key: sessionStorage.getItem("fileport-owner-key") || "",
   authMode: "",
   workspace: sessionStorage.getItem("fileport-workspace") || "",
-  workspaces: [], files: [], shares: [], selected: new Set()
+  workspaces: [], files: [], shares: [], selected: new Set(), page: 0, hasMore: false, fileRequest: 0
 };
 function node(tag, className, text) {
   const el = document.createElement(tag);
@@ -99,7 +99,7 @@ function lockWorkbench() {
   clearWallet();
   state.authMode = "";
   state.key = "";
-  state.files = []; state.shares = []; state.workspaces = []; state.selected.clear();
+  state.files = []; state.shares = []; state.workspaces = []; state.selected.clear(); state.fileRequest++;
   sessionStorage.removeItem("fileport-owner-key");
   $("owner-key").value = "";
   $("login-panel").hidden = false;
@@ -126,19 +126,44 @@ async function loadWorkspaces() {
   if (state.workspace) await loadWorkspace();
 }
 async function loadWorkspace() {
+  state.fileRequest++;
   state.selected.clear();
   updateSelected();
   $("new-share").hidden = true;
-  await Promise.all([loadFiles(), loadShares()]);
+  $("file-search").value = "";
+  $("collection-filter").value = "*";
+  await Promise.all([loadFiles(), loadShares(), loadCollections()]);
 }
-async function loadFiles() {
-  const data = await api("/api/admin/files?workspace=" + encodeURIComponent(state.workspace), { owner: true });
-  state.files = data.files || [];
-  state.selected = new Set([...state.selected].filter(id => state.files.some(f => f.id === id && f.state === "approved")));
+async function loadCollections() {
+  const workspace = state.workspace;
+  const data = await api("/api/admin/collections?workspace=" + encodeURIComponent(workspace), { owner: true });
+  if (workspace !== state.workspace) return;
+  const filter = $("collection-filter"), current = filter.value;
+  filter.replaceChildren(new Option("All collections", "*"));
+  const suggestions = $("fileport-collections");
+  suggestions.replaceChildren();
+  for (const entry of data.collections || []) {
+    filter.append(new Option((entry.collection || "Unfiled") + " (" + entry.count + ")", entry.collection));
+    if (entry.collection) suggestions.append(new Option(entry.collection));
+  }
+  filter.value = [...filter.options].some(o => o.value === current) ? current : "*";
+}
+async function loadFiles(append = false) {
+  const id = ++state.fileRequest, workspace = state.workspace;
+  const page = append ? state.page + 1 : 0;
+  const params = new URLSearchParams({ workspace, page: String(page), q: $("file-search").value.trim() });
+  if ($("collection-filter").value !== "*") params.set("collection", $("collection-filter").value);
+  const data = await api("/api/admin/files?" + params, { owner: true });
+  if (id !== state.fileRequest || workspace !== state.workspace) return;
+  state.page = page;
+  state.hasMore = Boolean(data.hasMore);
+  state.files = append ? [...state.files, ...(data.files || [])] : data.files || [];
   renderFiles();
 }
 async function loadShares() {
-  const data = await api("/api/admin/shares?workspace=" + encodeURIComponent(state.workspace), { owner: true });
+  const workspace = state.workspace;
+  const data = await api("/api/admin/shares?workspace=" + encodeURIComponent(workspace), { owner: true });
+  if (workspace !== state.workspace) return;
   state.shares = data.shares || [];
   renderShares();
 }
@@ -158,9 +183,10 @@ async function loadActivity() {
 function renderFiles() {
   const list = $("files-list");
   list.replaceChildren();
-  $("library-count").textContent = state.files.length + " FILE" + (state.files.length === 1 ? "" : "S");
+  $("library-count").textContent = "SHOWING " + state.files.length + (state.hasMore ? "+" : "") + " FILE" + (state.files.length === 1 ? "" : "S");
+  $("more-files").hidden = !state.hasMore;
   if (!state.files.length) {
-    list.append(node("p","empty-state","No files here yet. Drop your first one above."));
+    list.append(node("p","empty-state","No files match here yet. Try another search or bring some in above."));
     updateSelected();
     return;
   }
@@ -177,9 +203,29 @@ function renderFiles() {
     const icon = node("span","file-icon",file.mime_type.startsWith("video/") ? "▶" : "↳");
     const info = node("div","file-info");
     info.append(node("strong","",file.display_name));
-    info.append(node("small","",size(file.bytes) + " · " + when(file.created_at) + " · " + (file.storage_provider || "unknown").toUpperCase()));
+    info.append(node("small","",(file.collection || "Unfiled") + " · " + size(file.bytes) + " · " + when(file.created_at)));
+    if (file.tags?.length) info.append(node("small","",file.tags.map(tag => "#" + tag).join("  ")));
+    if (file.note) info.append(node("small","",file.note));
     const actions = node("div","file-actions");
     const pill = node("span","pill " + file.state,file.state.toUpperCase());
+    const edit = node("button","button small outline","File details");
+    edit.type = "button";
+    edit.addEventListener("click", () => {
+      state.editFile = file.id;
+      $("filing-name").value = file.display_name;
+      $("filing-collection").value = file.collection || "";
+      $("filing-tags").value = (file.tags || []).join(", ");
+      $("filing-note").value = file.note || "";
+      $("filing-dialog").showModal();
+    });
+    const download = node("button","button small outline","Download");
+    download.type = "button";
+    download.addEventListener("click", async () => {
+      download.disabled = true;
+      try { await downloadOwnedFile(file); }
+      catch (e) { toast(e.message, true); }
+      finally { download.disabled = false; }
+    });
     const button = node("button","button small outline",file.state === "approved" ? "Disable" : "Approve");
     button.type = "button";
     button.addEventListener("click", async () => {
@@ -189,11 +235,12 @@ function renderFiles() {
           method: "POST", owner: true,
           data: { fileId: file.id, state: file.state === "approved" ? "disabled" : "approved" }
         });
+        if (file.state === "approved") state.selected.delete(file.id);
         toast(file.state === "approved" ? "File disabled." : "File approved. Ready to share.");
         await Promise.all([loadFiles(), loadActivity()]);
       } catch (e) { toast(e.message, true); button.disabled = false; }
     });
-    actions.append(pill, button);
+    actions.append(pill, edit, download, button);
     row.append(check,icon,info,actions);
     list.append(row);
   }
@@ -246,43 +293,69 @@ function renderShares() {
     list.append(row);
   }
 }
-async function upload(file) {
-  if (!file) return;
+async function downloadOwnedFile(file) {
+  const headers = state.key ? { Authorization: "Bearer " + state.key } : {};
+  const response = await fetch("/api/admin/file/" + encodeURIComponent(file.id) +
+    "?workspace=" + encodeURIComponent(state.workspace) + "&download=1", {
+    headers, credentials: state.key ? "omit" : "same-origin", cache: "no-store"
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.error || "Download failed");
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = node("a");
+  link.href = url;
+  link.download = file.display_name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+async function upload(files) {
+  if (!files?.length) return;
   if (!state.workspace) { toast("Select a project workspace.",true); return; }
-  if (file.size === 0 || file.size > 25 * 1024 * 1024) { toast("Choose a file between 1 byte and 25 MB.",true); return; }
+  const collection = $("upload-collection").value.trim();
+  if (collection.length > 80 || /[\x00-\x1f\x7f]/.test(collection)) { toast("Choose a collection up to 80 characters.",true); return; }
+  const workspace = state.workspace;
   const progress = $("upload-progress"), bar = $("upload-progress-bar");
   const message = $("upload-status");
   $("file-input").disabled = true;
-  progress.hidden = false; bar.style.width = "0%"; message.textContent = "Uploading " + file.name + "…";
-  try {
-    await new Promise((resolve,reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("PUT","/api/admin/upload?workspace=" + encodeURIComponent(state.workspace));
-      if (state.key) xhr.setRequestHeader("Authorization","Bearer " + state.key);
-      else xhr.withCredentials = true;
-      xhr.setRequestHeader("Content-Type",file.type || "application/octet-stream");
-      xhr.setRequestHeader("X-File-Name",encodeURIComponent(file.name));
-      xhr.upload.addEventListener("progress", e => {
-        if (e.lengthComputable) bar.style.width = Math.min(100,Math.round(e.loaded / e.total * 100)) + "%";
+  progress.hidden = false;
+  let done = 0, failed = 0;
+  for (const [index, file] of [...files].entries()) {
+    bar.style.width = "0%";
+    message.textContent = "Uploading " + (index + 1) + " of " + files.length + ": " + file.name + "…";
+    if (file.size === 0 || file.size > 25 * 1024 * 1024) { failed++; continue; }
+    try {
+      await new Promise((resolve,reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("PUT","/api/admin/upload?workspace=" + encodeURIComponent(workspace) + "&collection=" + encodeURIComponent(collection));
+        if (state.key) xhr.setRequestHeader("Authorization","Bearer " + state.key);
+        else xhr.withCredentials = true;
+        xhr.setRequestHeader("Content-Type",file.type || "application/octet-stream");
+        xhr.setRequestHeader("X-File-Name",encodeURIComponent(file.name));
+        xhr.upload.addEventListener("progress", e => {
+          if (e.lengthComputable) bar.style.width = Math.min(100,Math.round(e.loaded / e.total * 100)) + "%";
+        });
+        xhr.addEventListener("load", () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText); } catch {}
+          xhr.status >= 200 && xhr.status < 300 ? resolve(data) : reject(new Error(data.error || "Upload failed (" + xhr.status + ")"));
+        });
+        xhr.addEventListener("error", () => reject(new Error("Network error during upload")));
+        xhr.send(file);
       });
-      xhr.addEventListener("load", () => {
-        let data = {};
-        try { data = JSON.parse(xhr.responseText); } catch {}
-        xhr.status >= 200 && xhr.status < 300 ? resolve(data) : reject(new Error(data.error || "Upload failed (" + xhr.status + ")"));
-      });
-      xhr.addEventListener("error", () => reject(new Error("Network error during upload")));
-      xhr.send(file);
-    });
-    bar.style.width = "100%";
-    message.textContent = "Uploaded. Approve it in the library below when ready.";
-    toast("Upload complete. File is staged and private.");
-    await Promise.all([loadFiles(),loadActivity()]);
-  } catch (e) {
-    message.textContent = e.message;
-    toast(e.message,true);
-  } finally {
-    $("file-input").disabled = false;
-    $("file-input").value = "";
+      done++;
+    } catch (e) { failed++; toast(file.name + ": " + e.message, true); }
+  }
+  bar.style.width = "100%";
+  message.textContent = done + " uploaded privately" + (failed ? "; " + failed + " failed or exceeded 25 MB." : ". Approve files when ready.");
+  $("file-input").disabled = false;
+  $("file-input").value = "";
+  if (done) {
+    await Promise.all([loadFiles(), loadCollections(), loadActivity()]).catch(e => toast(e.message,true));
+    toast(done + (done === 1 ? " file" : " files") + " staged privately.");
   }
 }
 async function showReceiver(token) {
@@ -421,10 +494,39 @@ function bindEvents() {
   });
   $("dropzone").addEventListener("click",event => { if (event.target !== $("file-input")) $("file-input").click(); });
   $("dropzone").addEventListener("keydown",e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file-input").click(); } });
-  $("file-input").addEventListener("change",e => upload(e.target.files?.[0]));
+  $("file-input").addEventListener("change",e => upload(e.target.files));
   for (const type of ["dragenter","dragover"]) $("dropzone").addEventListener(type,e => {e.preventDefault(); $("dropzone").classList.add("over");});
   for (const type of ["dragleave","drop"]) $("dropzone").addEventListener(type,e => {e.preventDefault(); $("dropzone").classList.remove("over");});
-  $("dropzone").addEventListener("drop", e => upload(e.dataTransfer?.files?.[0]));
+  $("dropzone").addEventListener("drop", e => upload(e.dataTransfer?.files));
+  let searchTimer;
+  $("file-search").addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => loadFiles().catch(e => toast(e.message,true)), 250);
+  });
+  $("collection-filter").addEventListener("change", () => loadFiles().catch(e => toast(e.message,true)));
+  $("more-files").addEventListener("click", async () => {
+    $("more-files").disabled = true;
+    try { await loadFiles(true); } catch (e) { toast(e.message,true); }
+    finally { $("more-files").disabled = false; }
+  });
+  $("filing-cancel").addEventListener("click", () => $("filing-dialog").close());
+  $("filing-form").addEventListener("submit", async e => {
+    e.preventDefault();
+    const button = $("filing-form").querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      await api("/api/admin/filing", { method:"POST", owner:true, data: {
+        workspace:state.workspace, fileId:state.editFile, name:$("filing-name").value,
+        collection:$("filing-collection").value,
+        tags:$("filing-tags").value.split(",").map(x => x.trim()).filter(Boolean),
+        note:$("filing-note").value
+      }});
+      $("filing-dialog").close();
+      await Promise.all([loadFiles(), loadCollections()]);
+      toast("File details saved.");
+    } catch (err) { toast(err.message,true); }
+    finally { button.disabled = false; }
+  });
   $("refresh-library").addEventListener("click",async () => {
     try { await Promise.all([loadFiles(),loadShares(),loadActivity()]); toast("Workbench refreshed."); }
     catch (e) { toast(e.message,true); }
