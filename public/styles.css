@@ -8,7 +8,7 @@ html { scroll-behavior: smooth; }
 body { margin: 0; background: var(--cream); color: var(--ink); font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.5; }
 body::before { content: ""; position: fixed; inset: 0; background-image: radial-gradient(#37654612 0.6px, transparent 0.6px); background-size: 7px 7px; pointer-events: none; opacity: .3; z-index: -1; }
 [hidden] { display: none !important; }
-button, input, select { font: inherit; }
+button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 a { color: inherit; }
 :focus-visible { outline: 3px solid #ad7a2c; outline-offset: 3px; }
@@ -51,7 +51,7 @@ h3 { font: 400 30px/1.12 Georgia,serif; letter-spacing: -.02em; margin-bottom: 1
 .access-band h2 { font-size: 27px; margin-bottom: 6px; }
 .access-band p:last-child { font-size: 13px; margin-bottom: 0; color: var(--muted); }
 .login-form { display: flex; align-items: stretch; gap: 9px; flex-wrap: wrap; }
-input,select { width: 100%; border: 1px solid #bfcbbc; background: #fff; border-radius: 9px; color: var(--ink); padding: 12px 13px; min-height: 46px; }
+input,select,textarea { width: 100%; border: 1px solid #bfcbbc; background: #fff; border-radius: 9px; color: var(--ink); padding: 12px 13px; min-height: 46px; }
 input:disabled,select:disabled { opacity: .65; }
 .login-form input { width: 230px; }
 .button { border: 0; border-radius: 9px; padding: 12px 16px; min-height: 44px; background: transparent; font-size: 12px; font-weight: 700; letter-spacing: .015em; transition: background .15s,transform .15s; }
@@ -85,6 +85,8 @@ input:disabled,select:disabled { opacity: .65; }
 .dropzone strong { font: 25px Georgia,serif; }
 .dropzone span { color: var(--muted); font-size: 13px; }
 .dropzone small { color: var(--muted); font-size: 10px; margin-top: 13px; }
+.upload-card > label, .library-filters label { display:block; font-size: 11px; font-weight: 700; color: var(--forest); margin-top: 16px; }
+.upload-card > input { margin-top: 6px; }
 .upload-progress { height: 7px; background: #e1e9da; border-radius: 20px; overflow: hidden; margin-top: 20px; }
 .upload-progress div { height: 100%; width: 0; background: var(--forest); transition: width .2s; }
 .form-stack label { margin: 15px 0 7px; }
@@ -96,6 +98,13 @@ input:disabled,select:disabled { opacity: .65; }
 .new-share input { font-size: 11px; margin-bottom: 10px; background: #fff; }
 .new-share small { font-size: 10px; display: block; color: var(--muted); margin-top: 10px; }
 .library-card { margin-top: 20px; }
+.library-filters { display: grid; grid-template-columns: minmax(180px,2fr) minmax(160px,1fr); gap: 12px; }
+.library-filters input, .library-filters select { margin-top: 6px; }
+#more-files { margin-top: 18px; }
+.filing-dialog { width: min(92vw,520px); max-height: 85vh; overflow: auto; border: 1px solid var(--line); border-radius: 17px; background: var(--paper); color: var(--ink); padding: 25px; box-shadow: 0 20px 70px #14281c55; }
+.filing-dialog::backdrop { background: #112b20a8; }
+.filing-dialog textarea { resize: vertical; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .section-heading { display: flex; justify-content: space-between; gap: 20px; align-items: flex-start; }
 .file-list { margin-top: 20px; }
 .file-row { display: flex; align-items: center; gap: 17px; padding: 16px 0; border-top: 1px solid #e2e8df; }
@@ -104,7 +113,7 @@ input:disabled,select:disabled { opacity: .65; }
 .file-info { min-width: 0; flex: 1; }
 .file-info strong { font-size: 13px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file-info small { color: var(--muted); font-size: 11px; display: block; margin-top: 3px; }
-.file-actions { display: flex; align-items: center; gap: 7px; }
+.file-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; flex-wrap: wrap; }
 .pill { font-size: 10px; font-weight: 800; border-radius: 20px; padding: 6px 9px; background: #eceee9; color: var(--muted); }
 .pill.approved { background: #e0efe0; color: #2e673d; }
 .pill.disabled { background: #f2e1df; color: var(--danger); }
@@ -156,6 +165,7 @@ input:disabled,select:disabled { opacity: .65; }
  .file-row { flex-wrap: wrap; gap: 10px; }
  .file-actions { width: 100%; padding-left: 28px; justify-content: flex-end; }
  .file-info strong { white-space: normal; }
+ .library-filters { grid-template-columns: 1fr; }
 }
 
 

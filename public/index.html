@@ -74,7 +74,7 @@
 
       <section id="desk" hidden aria-label="Owner workbench">
         <div class="desk-header">
-          <div><p class="overline">YOUR WORKBENCH</p><h2>A little more room to make.</h2><p class="muted">Upload → approve → share. Everything else stays in the machinery.</p></div>
+          <div><p class="overline">YOUR WORKBENCH</p><h2>A little more room to make.</h2><p class="muted">Keep files in collections, find them again, and share only when ready.</p></div>
           <button class="button quiet" id="sign-out" type="button">Lock workbench</button>
         </div>
         <p id="desk-status" role="status" aria-live="polite" class="muted"></p>
@@ -109,12 +109,14 @@
         <div class="workbench-grid">
           <section class="card upload-card" aria-labelledby="upload-heading">
             <div class="card-top"><span>01 / RECEIVE</span><span class="stamp">PRIVATE BY DEFAULT</span></div>
-            <h3 id="upload-heading">Bring a file home.</h3>
-            <p class="muted">Drop a file here or choose one. Nothing becomes shareable until you approve it.</p>
+            <h3 id="upload-heading">Bring files home.</h3>
+            <p class="muted">Drop files here or choose several. Nothing becomes shareable until you approve it.</p>
+            <label for="upload-collection">File into collection</label>
+            <input id="upload-collection" list="fileport-collections" maxlength="80" placeholder="Unfiled (or type a collection)">
             <div id="dropzone" class="dropzone" role="button" tabindex="0" aria-label="Choose a file to upload">
               <div class="upload-icon" aria-hidden="true">↑</div>
               <strong>Drop it here</strong><span>or click to browse</span><small>Up to 25 MB per file in this pilot</small>
-              <input type="file" id="file-input" hidden>
+              <input type="file" id="file-input" multiple hidden>
             </div>
             <div class="upload-progress" id="upload-progress" hidden><div id="upload-progress-bar"></div></div>
             <p id="upload-status" role="status" aria-live="polite" class="muted"></p>
@@ -148,9 +150,27 @@
 
         <section class="card library-card" aria-labelledby="library-heading">
           <div class="card-top"><span>03 / LIBRARY</span><span id="library-count" class="stamp">0 FILES</span></div>
-          <div class="section-heading"><div><h3 id="library-heading">The work on this table.</h3><p class="muted">Approve or disable individual files. Tick approved files to include them in a handoff.</p></div><button id="refresh-library" class="button quiet" type="button">Refresh</button></div>
+          <div class="section-heading"><div><h3 id="library-heading">Find your files.</h3><p class="muted">Files stay private. Approve a file only when you want to include it in a handoff.</p></div><button id="refresh-library" class="button quiet" type="button">Refresh</button></div>
+          <div class="library-filters">
+            <label for="file-search">Search<input id="file-search" type="search" maxlength="120" placeholder="Name, tag or note"></label>
+            <label for="collection-filter">Collection<select id="collection-filter"><option value="*">All collections</option></select></label>
+          </div>
+          <datalist id="fileport-collections"></datalist>
           <div id="files-list" class="file-list"><p class="empty-state">No files here yet.</p></div>
+          <button id="more-files" class="button outline" type="button" hidden>Load more files</button>
         </section>
+
+        <dialog id="filing-dialog" class="filing-dialog" aria-labelledby="filing-heading">
+          <form id="filing-form" class="form-stack">
+            <h3 id="filing-heading">File details</h3>
+            <label for="filing-name">Name</label><input id="filing-name" required maxlength="255">
+            <label for="filing-collection">Collection</label><input id="filing-collection" list="fileport-collections" maxlength="80" placeholder="Unfiled">
+            <label for="filing-tags">Tags</label><input id="filing-tags" placeholder="Comma separated, up to 12" aria-describedby="tag-help">
+            <small id="tag-help">Each tag can be up to 40 characters.</small>
+            <label for="filing-note">Note</label><textarea id="filing-note" maxlength="500" rows="3"></textarea>
+            <div class="dialog-actions"><button type="button" id="filing-cancel" class="button quiet">Cancel</button><button type="submit" class="button primary">Save details</button></div>
+          </form>
+        </dialog>
 
         <div class="bottom-grid">
           <section class="card history-card" aria-labelledby="history-heading">

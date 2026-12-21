@@ -1,4 +1,5 @@
 import { wallet } from "../../lib/link-wallet.js";
+import { cleanCollection, cleanFiling } from "../../lib/filing.js";
 import { neon } from "@neondatabase/serverless";
 import {
   handleStaticIdRequest, requireStaticIdOwner
@@ -70,6 +71,12 @@ async function handleShareFile(request, env, sql, fileId) {
   );
   const file = files[0];
   if (!file) return error("File not found", 404);
+  const response = await deliverFile(request, env, file);
+  if (response.ok) await logEvent(sql, "file_opened", share.workspace_id, share.id, file.id);
+  return response;
+}
+
+async function deliverFile(request, env, file) {
   const range = parseByteRange(request.headers.get("Range"), Number(file.bytes));
   if (range === false) {
     return new Response(null, {
@@ -104,14 +111,13 @@ async function handleShareFile(request, env, sql, fileId) {
   } else {
     h.set("Content-Length", String(object.size));
   }
-  await logEvent(sql, "file_opened", share.workspace_id, share.id, file.id);
   return new Response(object.body, {
     status: h.has("Content-Range") ? 206 : 200,
     headers: h
   });
 }
 
-async function handleOwner(request, env, sql, pathname, url) {
+export async function handleOwner(request, env, sql, pathname, url) {
   // STATIC ID and legacy admin recovery are independent paths.
   // Never infer privilege from an unverified email, browser flag, or upstream login alone.
   const recoveryAuthorized = await adminAuthorized(request, env);
@@ -146,15 +152,62 @@ async function handleOwner(request, env, sql, pathname, url) {
   if (pathname === "/api/admin/files" && request.method === "GET") {
     const slug = url.searchParams.get("workspace");
     if (!validSlug(slug)) return error("Workspace required");
+    const search = (url.searchParams.get("q") || "").trim();
+    const rawCollection = url.searchParams.get("collection");
+    const collection = rawCollection === null ? null : cleanCollection(rawCollection);
+    const page = Number(url.searchParams.get("page") || "0");
+    if (search.length > 120 || (rawCollection !== null && collection === null) ||
+        !Number.isSafeInteger(page) || page < 0 || page > 10000) return error("Invalid library filter");
+    const filter = "FROM public.fileport_files f JOIN public.fileport_workspaces w ON w.id=f.workspace_id " +
+      "WHERE w.slug=$1 AND ($2='' OR strpos(lower(f.display_name || ' ' || f.note || ' ' || array_to_string(f.tags,' ')),lower($2))>0) " +
+      "AND ($3::text IS NULL OR f.collection=$3)";
+    const params = [slug, search, collection];
     const rows = await sql.query(
-      "SELECT f.id,f.storage_provider,f.display_name,f.mime_type,f.bytes,f.state,f.created_at FROM public.fileport_files f JOIN public.fileport_workspaces w ON w.id=f.workspace_id WHERE w.slug=$1 ORDER BY f.created_at DESC LIMIT 300",
+      "SELECT f.id,f.storage_provider,f.display_name,f.mime_type,f.bytes,f.state,f.created_at,f.collection,f.tags,f.note " +
+      filter + " ORDER BY f.created_at DESC,f.id DESC LIMIT 101 OFFSET $4",
+      [...params, page * 100]
+    );
+    return json({ files: rows.slice(0, 100).map(x => ({ ...x, bytes: Number(x.bytes) })), hasMore: rows.length > 100 });
+  }
+  if (pathname === "/api/admin/collections" && request.method === "GET") {
+    const slug = url.searchParams.get("workspace");
+    if (!validSlug(slug)) return error("Workspace required");
+    const rows = await sql.query(
+      "SELECT f.collection,count(*)::int AS count FROM public.fileport_files f JOIN public.fileport_workspaces w ON w.id=f.workspace_id WHERE w.slug=$1 GROUP BY f.collection ORDER BY f.collection",
       [slug]
     );
-    return json({ files: rows.map(x => ({ ...x, bytes: Number(x.bytes) })) });
+    return json({ collections: rows });
+  }
+  if (pathname === "/api/admin/filing" && request.method === "POST") {
+    const d = await body(request);
+    const filing = cleanFiling(d);
+    if (!validSlug(d?.workspace) || !validUuid(d?.fileId) || !filing) return error("Valid filing details required");
+    const rows = await sql.query(
+      "UPDATE public.fileport_files f SET display_name=$1,collection=$2,tags=$3::text[],note=$4 " +
+      "FROM public.fileport_workspaces w WHERE f.workspace_id=w.id AND w.slug=$5 AND f.id=$6 " +
+      "RETURNING f.id,f.display_name,f.collection,f.tags,f.note",
+      [filing.name, filing.collection, filing.tags, filing.note, d.workspace, d.fileId]
+    );
+    if (!rows.length) return error("File not found in workspace", 404);
+    return json({ file: rows[0] });
+  }
+  if (pathname.startsWith("/api/admin/file/") && request.method === "GET") {
+    const fileId = pathname.slice("/api/admin/file/".length);
+    const slug = url.searchParams.get("workspace");
+    if (!validUuid(fileId) || !validSlug(slug)) return error("File not found", 404);
+    const rows = await sql.query(
+      "SELECT f.id,f.storage_provider,f.storage_key,f.display_name,f.mime_type,f.bytes " +
+      "FROM public.fileport_files f JOIN public.fileport_workspaces w ON w.id=f.workspace_id " +
+      "WHERE f.id=$1 AND w.slug=$2 LIMIT 1", [fileId, slug]
+    );
+    if (!rows.length) return error("File not found", 404);
+    return deliverFile(request, env, rows[0]);
   }
   if (pathname === "/api/admin/upload" && request.method === "PUT") {
     const slug = url.searchParams.get("workspace");
     if (!validSlug(slug)) return error("Workspace required");
+    const collection = cleanCollection(url.searchParams.get("collection") || "");
+    if (collection === null) return error("Invalid collection");
     const workspaces = await sql.query("SELECT id,slug FROM public.fileport_workspaces WHERE slug=$1", [slug]);
     const ws = workspaces[0];
     if (!ws) return error("Workspace not found", 404);
@@ -179,8 +232,8 @@ async function handleOwner(request, env, sql, pathname, url) {
     }
     try {
       const rows = await sql.query(
-        "INSERT INTO public.fileport_files(workspace_id,storage_provider,storage_key,display_name,mime_type,bytes) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,display_name,storage_provider,state,bytes",
-        [ws.id, provider, key, name, type, bytes.byteLength]
+        "INSERT INTO public.fileport_files(workspace_id,storage_provider,storage_key,display_name,mime_type,bytes,collection) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,display_name,storage_provider,state,bytes,collection",
+        [ws.id, provider, key, name, type, bytes.byteLength, collection]
       );
       await logEvent(sql, "upload", ws.id, null, rows[0].id);
       return json({ file: { ...rows[0], bytes: Number(rows[0].bytes) } }, 201);
