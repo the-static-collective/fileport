@@ -1,5 +1,5 @@
 -- Run on the Fileport metadata database before deploying general filing.
--- Existing files stay in Unfiled; object keys and invitations are untouched.
+-- Existing files stay in Unfiled. Object keys and invitations are untouched.
 ALTER TABLE public.fileport_files
   ADD COLUMN IF NOT EXISTS collection text NOT NULL DEFAULT ''
     CHECK (char_length(collection) <= 80),
