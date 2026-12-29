@@ -1,3 +1,4 @@
+import {archiveCatalog} from "./fileport-export.mjs";
 import {validateDraft,DRAFT_TTL} from "./share-draft.js";
 const $ = id => document.getElementById(id);
 const state = {
@@ -444,6 +445,11 @@ function renderWallet(){
  }
 }
 function bindEvents() {
+ $("archive-export").onclick=async()=>{const b=$("archive-export"),ws=state.workspace,mode=state.authMode,key=state.key;b.disabled=true;try{
+ const catalog=await archiveCatalog(ws,(workspace,page)=>api("/api/admin/files?"+new URLSearchParams({workspace,page:String(page),q:""}),{owner:true}),()=>state.workspace===ws&&state.authMode===mode&&state.key===key);
+ const blob=new Blob([JSON.stringify(catalog,null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="fileport-"+ws+"-archive.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);toast("Saved private metadata index; no files or invitations exported.");
+ }catch(e){toast(e.message,true)}finally{b.disabled=false}};
+
  $("wallet-refresh").onclick=()=>loadWallet().catch(e=>toast(e.message,true));
  $("wallet-search").oninput=()=>{if(walletState)renderWallet();};
  $("wallet-archived").onchange=()=>{if(walletState)renderWallet();};
