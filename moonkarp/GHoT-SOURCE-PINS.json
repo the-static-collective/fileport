@@ -1,0 +1,11 @@
+{
+  "origin": "Recovered Offline-Workshop-031 from previous work; original 017 and 018 patches retained",
+  "sha256": {
+    "ghot_archive.py": "e39364b80f5243aa0032254e70b532b15dbccff22072e050f8d24da78e5108c9",
+    "ghot_home.py": "f1e4497314d68cebf2343715671978eaae32afeb919d90a58c4e99daf433e320",
+    "ghot_presence.py": "85ee5f7daf8c71e164112f3c5bb3cf0c9215fa76dc2f644e45727a34c8dc1a8e",
+    "ghot_reconcile.py": "900e47b2197d6582aba3fb2b7c936d03701c82c3ceca1a6dec51993547117933",
+    "GHoT-Archive-Field-001.patch": "5ff4a01797c18579900bb27322876a79bd6ef53641b2a570a7b205ec79d31350",
+    "GHoT-Home-Shelf-002.patch": "5d6190412db2fec4ea797a02b96ee7ba85b9c5ca8449b54623b8aa5c0107f197"
+  }
+}

@@ -1,0 +1,26 @@
+[
+  {
+    "name": "humkin-scan.py",
+    "repo": "HUMKIN",
+    "commit": "07718e24639e6179957852343ccd5b23fd4c3842",
+    "path": "tools/mesh/scan.py",
+    "sha": "5501fd896713ed6cb38499f2579806d00f535994",
+    "sha256": "628d8fec8e62af7d2bc9946c0b11a698fbe1d83372494978f8275b4216241c1c"
+  },
+  {
+    "name": "humkin-links.mjs",
+    "repo": "HUMKIN",
+    "commit": "07718e24639e6179957852343ccd5b23fd4c3842",
+    "path": "fm/mesh-radio/links.mjs",
+    "sha": "fcd6bfc203a5b532315657b7aa69951a4061870a",
+    "sha256": "f29dbe69da54b7d26dd5de255498afd011d2158ebce33c44ec9ac0c6bca7c035"
+  },
+  {
+    "name": "fileport-api.js",
+    "repo": "fileport",
+    "commit": "6bb47eae447af1d9694a8ad6161be740e48cf3b9",
+    "path": "functions/api/[[path]].js",
+    "sha": "5aabea47f704e9d5ab8dafdbf3886ae9a707beea",
+    "sha256": "3fb8c7ac7d9260904d96dda051f8d1a983f1cc213bc9a2705d684176a48e8ac1"
+  }
+]

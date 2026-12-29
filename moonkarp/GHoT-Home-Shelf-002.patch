@@ -1,0 +1,427 @@
+--- a/ghot/ghot_archive.py
++++ b/ghot/ghot_archive.py
+@@ -201,6 +201,12 @@
+   if op=='fleet_pause':self.stop.set();return {'requested':True}
+   with self.lock,closing(connect(self.path)) as db:
+    if op=='fleet_sources':return source_info(db)
++   if op=='fleet_inventory':
++    from ghot_reconcile import inventory
++    return inventory(db,a.get('source') or None)
++   if op=='fleet_reconcile':
++    from ghot_reconcile import reconcile
++    return reconcile(db,a['source'])
+    if op=='fleet_preview':
+     root=root_path(a['path']);v=volume(root);req(not (self.path.resolve()==root or root in self.path.resolve().parents),'Choose a source scope separate from the catalog file; whole system root includes the index. Select personal archive folders instead.')
+     self.pending=(root,v,time.monotonic());return {**v,'path':str(root),'database':str(self.path),'note':'Observed host filesystem only. Fingerprint is not hardware serial or independent proof of physical distinction.'}
+@@ -222,7 +228,16 @@
+     threading.Thread(target=worker,daemon=True).start();return dict(self.job)
+    if op=='fleet_role':
+     req(a.get('confirmed') is True and a.get('role') in ROLES,'Explicitly review the source role.');s=source(db,a['source']);db.execute('UPDATE sources SET role=?,physical_group=? WHERE id=?',(a['role'],text(a.get('group',''),150,True),s['id']));db.commit();return source(db,s['id'])
+-   if op=='fleet_find':return find(db,a.get('query',''),offset=a.get('offset',0),src=a.get('source') or None)
++   if op=='fleet_find':
++    result=find(db,a.get('query',''),offset=a.get('offset',0),src=a.get('source') or None)
++    mounted={}
++    for r in result['rows']:
++     if r['source'] not in mounted:
++      try:
++       s=source(db,r['source']);root=root_path(s['last_path']);bound(root,s);mounted[r['source']]=True
++      except (OSError,ValueError):mounted[r['source']]=False
++     r['mount_hint']='Scope connected; file not checked' if mounted[r['source']] else 'Reconnect '+r['alias']+' (or update its path by rescanning)'
++    return result
+    if op=='fleet_size_candidates':
+     q=LATEST+'SELECT size,count(*) occurrences,sum(CASE WHEN sha IS NULL THEN 1 ELSE 0 END) unverified FROM items WHERE size>0 GROUP BY size HAVING count(*)>1 AND unverified>0';return {'total':db.execute('SELECT count(*) FROM ('+q+')').fetchone()[0],'rows':[dict(r) for r in db.execute(q+' ORDER BY size*occurrences DESC LIMIT 20')],'note':'Size matches alone are not duplicates. Hash candidate sizes on each source after all metadata scans.'}
+    if op=='fleet_groups':return groups(db,a.get('offset',0),a.get('source') or None)
+--- /dev/null
++++ b/ghot/ghot_reconcile.py
+@@ -0,0 +1,45 @@
++"""GHoT comparison of recorded snapshots. Never writes source files."""
++from ghot_archive import req, source, LATEST
++
++AUDIO={'.mp3','.wav','.flac','.ogg','.opus','.m4a','.aac','.aiff','.wma'}
++VIDEO={'.mp4','.webm','.mov','.mkv','.avi','.m4v','.mpg','.mpeg','.wmv'}
++IMAGE={'.jpg','.jpeg','.png','.gif','.webp','.avif','.heic','.tif','.tiff','.bmp','.raw','.dng'}
++CODE={'.py','.js','.mjs','.cjs','.ts','.tsx','.jsx','.rs','.go','.c','.h','.cpp','.hpp','.java','.kt','.cs','.rb','.lua','.php','.html','.css','.sql','.sh','.ps1','.json','.yaml','.yml','.toml','.md'}
++ARCHIVE={'.zip','.7z','.rar','.tar','.gz','.tgz','.xz','.bz2','.apk','.iso','.exe','.msi'}
++def kind(rel):
++ from pathlib import PurePosixPath
++ ext=PurePosixPath(rel.lower()).suffix
++ return next((k for k,es in [('Audio',AUDIO),('Video',VIDEO),('Images',IMAGE),('Source / text',CODE),('Packages',ARCHIVE)] if ext in es),'Other')
++def inventory(db,sid=None):
++ q=LATEST+'SELECT rel,size FROM items'+(' WHERE source=?' if sid else '')
++ out={}
++ for r in db.execute(q,(sid,) if sid else ()):
++  k=kind(r['rel']);v=out.setdefault(k,{'kind':k,'files':0,'bytes':0});v['files']+=1;v['bytes']+=r['size']
++ return sorted(out.values(),key=lambda x:-x['bytes'])
++def reconcile(db,sid):
++ s=source(db,sid)
++ scans=[dict(r) for r in db.execute("SELECT id,finished,skipped,mode,files FROM scans WHERE source=? AND state='complete' ORDER BY finished DESC LIMIT 2",(sid,))]
++ if len(scans)<2:return {'state':'NEED_SECOND_SCAN','source':s['alias'],'note':'Catalog or rescan this same source at least twice; a full hash on both snapshots can witness changed locations.'}
++ new,old=scans
++ # Exact digest evidence remains historical, not proof of a filesystem operation.
++ rows=db.execute("""SELECT a.rel,a.size,a.sha,a.mtime_ns,b.rel AS new_rel,b.size AS new_size,b.sha AS new_sha,b.mtime_ns AS new_mtime FROM files a LEFT JOIN files b ON b.scan=? AND b.rel=a.rel WHERE a.scan=?""",(new['id'],old['id']))
++ counts={'same_bytes':0,'metadata_same_unverified':0,'different_or_unverified_change':0,'not_seen':0,'new_location':0}
++ samples=[];sample_counts={}
++ def sample(t,**kw):
++  if sample_counts.get(t,0)<30:samples.append({'type':t,**kw});sample_counts[t]=sample_counts.get(t,0)+1
++ for r in rows:
++  if r['new_rel'] is None:
++   counts['not_seen']+=1
++   others=[]
++   if r['sha'] and sample_counts.get('not_seen',0)<30:
++    others=[{'source':x['alias'],'path':x['rel']} for x in db.execute(LATEST+'SELECT alias,rel FROM items WHERE sha=? AND size=? LIMIT 12',(r['sha'],r['size']))]
++   sample('not_seen',path=r['rel'],exact_observed_locations=others,note='Not seen in latest snapshot; a matching location is not proof of a move.' if others else 'No catalogued digest match; may be disconnected, skipped, moved, changed or removed.')
++  elif r['sha'] and r['new_sha'] and r['sha']==r['new_sha'] and r['size']==r['new_size']:counts['same_bytes']+=1
++  elif not (r['sha'] and r['new_sha']) and r['size']==r['new_size'] and r['mtime_ns']==r['new_mtime']:counts['metadata_same_unverified']+=1
++  else:
++   counts['different_or_unverified_change']+=1;sample('different_or_unverified_change',path=r['rel'],note='Different digest' if r['sha'] and r['new_sha'] and r['sha']!=r['new_sha'] else 'Metadata differs; bytes not established.')
++ for r in db.execute('SELECT b.rel,b.size,b.sha FROM files b LEFT JOIN files a ON a.scan=? AND a.rel=b.rel WHERE b.scan=? AND a.rel IS NULL',(old['id'],new['id'])):
++  counts['new_location']+=1;prior=[]
++  if r['sha'] and sample_counts.get('new_location',0)<30:prior=[x[0] for x in db.execute('SELECT rel FROM files WHERE scan=? AND sha=? AND size=? LIMIT 12',(old['id'],r['sha'],r['size']))]
++  sample('new_location',path=r['rel'],prior_exact_paths=prior,note='Newly observed location; prior matching bytes do not prove how it arrived.')
++ return {'state':'COMPARED','source':s['alias'],'old':old,'new':new,'counts':counts,'samples':samples,'note':'Recorded snapshots only. Missing does not mean deleted. Same size/time does not prove equal bytes. Matching SHA-256 describes observed content, not a confirmed move. Skips can hide files. Re-scan after changes; no source edits or cleanup commands.'}
+--- /dev/null
++++ b/ghot/ghot_home.py
+@@ -0,0 +1,254 @@
++"""Home Shelf: isolated, opt-in, read-only HTTP for trusted private Wi-Fi.
++No Workshop API, filesystem browsing, extraction, uploads, writes or execution.
++"""
++import argparse, contextlib, html, http.cookies, ipaddress, os, re, secrets, socket, sqlite3, stat, threading, urllib.parse
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++from pathlib import Path, PurePosixPath
++from collections import OrderedDict
++from ghot_archive import source, root_path, bound, file_path, sig, is_link, req, CHUNK
++from ghot_reconcile import kind
++
++DB=Path.home()/'Static-GHoT-Archive'/'catalog.sqlite3'
++# Only allow explicit passive types inline; every other eligible file is a download.
++INLINE={'.mp3':'audio/mpeg','.wav':'audio/wav','.flac':'audio/flac','.ogg':'audio/ogg','.opus':'audio/ogg','.m4a':'audio/mp4','.aac':'audio/aac','.mp4':'video/mp4','.webm':'video/webm','.m4v':'video/mp4','.mov':'video/quicktime','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.gif':'image/gif','.webp':'image/webp','.avif':'image/avif'}
++PACKAGES={'.zip','.7z','.rar','.tar','.gz','.tgz','.xz','.bz2'}
++CATEGORIES=('Audio','Video','Images','Source / text','Packages')
++CSS='''*{box-sizing:border-box}body{margin:auto;padding:24px;max-width:1050px;background:#101c20;color:#f1f3ed;font:16px system-ui}h1{font-size:clamp(2rem,7vw,3.5rem);margin:5px 0}h2{margin:0 0 8px}small,.muted{color:#a8bebc}a{color:#a7ebce}button,input,select{font:inherit;padding:12px;border-radius:10px;color:#effcf5;background:#20393a;border:1px solid #577875}button{background:#a7ebce;color:#102d23;font-weight:bold}form{display:flex;gap:8px;flex-wrap:wrap}input{min-width:180px;flex:1}article,.box{border:1px solid #3b5655;background:#182b2e;border-radius:16px;padding:16px;margin:12px 0}article h2{overflow-wrap:anywhere;font-size:1.1rem}p{overflow-wrap:anywhere}img,video,audio{max-width:100%;margin-top:8px}img{max-height:240px;object-fit:contain}video{width:100%;max-height:280px}audio{width:min(100%,500px)}.online{color:#a7ebce}.offline{color:#ffcc92}nav{display:flex;gap:14px;flex-wrap:wrap;margin:18px 0}.eyebrow{letter-spacing:.15em;font-size:.75rem;text-transform:uppercase;color:#93d5ba}'''
++def esc(v):return html.escape(str(v),quote=True)
++def db_ro(path):
++ # No DDL, no database creation, no source writes.
++ db=sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True,timeout=5);db.row_factory=sqlite3.Row;db.execute('PRAGMA query_only=ON');return db
++def latest(db,sid):
++ r=db.execute("SELECT id,finished FROM scans WHERE source=? AND state='complete' ORDER BY finished DESC LIMIT 1",(sid,)).fetchone()
++ req(r,'Catalog the source first.');return dict(r)
++def safe_prefix(prefix):
++ if prefix in ('','.'):return ''
++ p=PurePosixPath(prefix.replace('\\','/'));req(not p.is_absolute() and all(x not in ('..','.') and ':' not in x for x in p.parts),'Use a relative folder inside the catalogued source.')
++ return p.as_posix().rstrip('/')+'/'
++def eligible(rel,allow_code):
++ k=kind(rel);ext=PurePosixPath(rel.lower()).suffix
++ return k in ('Audio','Video','Images') or allow_code and (k=='Source / text' or ext in PACKAGES)
++def private_ip(addr):
++ x=ipaddress.ip_address(addr);return x.version==4 and (x.is_loopback or any(x in ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')))
++def human_size(n):return f'{n/1048576:,.1f} MB' if n>=1048576 else f'{n:,} B'
++
++class Shelf:
++ def __init__(self,path,choices,allow_code=False):
++  self.path=Path(path);self.allow_code=allow_code;self.shares=[];self.refs=OrderedDict();self.lock=threading.Lock()
++  self.password=secrets.token_urlsafe(18);self.cookie=secrets.token_urlsafe(32)
++  with contextlib.closing(db_ro(path)) as db:
++   for sid,prefix in choices:
++    s=source(db,sid);req(s['role'] in ('archive','reviewable'),'Protected or unclassified sources are not shareable. Review ordinary source role on host.')
++    pref=safe_prefix(prefix);sc=latest(db,sid)
++    req(db.execute('SELECT 1 FROM files WHERE scan=? AND substr(rel,1,?)=? LIMIT 1',(sc['id'],len(pref),pref)).fetchone(),'No recorded files in that folder.')
++    self.shares.append({'source':s,'prefix':pref,'scan':sc['id']})
++  req(self.shares,'Choose at least one reviewed folder.')
++ def valid_share(self,db,share):
++  s=source(db,share['source']['id'])
++  req(s['role'] in ('archive','reviewable') and s['token']==share['source']['token'] and s['scope']==share['source']['scope'],'Sharing approval is no longer valid.')
++  req(latest(db,s['id'])['id']==share['scan'],'Catalog updated. Restart Home Shelf and review the selected folders.')
++  return s
++ def live(self,s):
++  try:
++   root=root_path(s['last_path']);bound(root,s);return root
++  except (ValueError,OSError):return None
++ def search(self,q,category,offset):
++  out=[];n=0;states=[]
++  with contextlib.closing(db_ro(self.path)) as db:
++   for share in self.shares:
++    try:s=self.valid_share(db,share)
++    except ValueError:
++     states.append((share['source']['alias'],'Catalog/role changed: restart shelf.'));continue
++    online=self.live(s) is not None
++    states.append((s['alias'], 'Connected (files checked on open)' if online else 'Reconnect this drive'))
++    for row in db.execute('SELECT * FROM files WHERE scan=? AND substr(rel,1,?)=? AND instr(lower(rel),lower(?))>0 ORDER BY rel',(share['scan'],len(share['prefix']),share['prefix'],q)):
++     if not eligible(row['rel'],self.allow_code) or category and kind(row['rel'])!=category:continue
++     if offset<=n<offset+36:
++      ref=secrets.token_urlsafe(18)
++      with self.lock:
++       self.refs[ref]=(share,dict(row))
++       while len(self.refs)>10000:self.refs.popitem(last=False)
++      # References are opaque and minted only from the selected snapshots.
++      out.append((ref,dict(row),s['alias'],online))
++     n+=1
++  return out,n,states
++ def open(self,ref):
++  with self.lock:lookup=self.refs.get(ref)
++  req(lookup,'Unknown or expired file reference.')
++  share,row=lookup
++  with contextlib.closing(db_ro(self.path)) as db:s=self.valid_share(db,share)
++  req(row['rel'].startswith(share['prefix']) and eligible(row['rel'],self.allow_code),'File not shared.')
++  root=self.live(s);req(root is not None,'Reconnect the named drive or rescan at its new mount path.')
++  # Reject alternate streams, symlinks/reparse points and changed source paths.
++  req(all(':' not in p for p in PurePosixPath(row['rel']).parts),'Unsafe source path.')
++  p=file_path(root,row['rel']);a=p.lstat()
++  expected=(row['size'],row['mtime_ns'],row['inode'],row['nlink'])
++  def match(st):return stat.S_ISREG(st.st_mode) and not is_link(st) and st.st_dev==root.stat().st_dev and (st.st_size,st.st_mtime_ns,str(st.st_ino),st.st_nlink)==expected
++  req(match(a),'File metadata changed. Rescan this source before serving.')
++  flags=os.O_RDONLY|getattr(os,'O_BINARY',0)|getattr(os,'O_NOFOLLOW',0)
++  f=os.fdopen(os.open(p,flags),'rb')
++  try:
++   req(match(os.fstat(f.fileno())) and match(p.lstat()) and file_path(root,row['rel'])==p,'File changed before opening.')
++   bound(root,s);return f,row
++  except Exception:f.close();raise
++
++def page(title,body):
++ return ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(title)+'</title><link rel="stylesheet" href="/style"><body><header><div class="eyebrow">GHoT · HOME SHELF</div><h1>'+esc(title)+'</h1></header>'+body+'</body></html>').encode()
++def span_range(raw,n):
++ if not raw:return 0,n-1,200
++ m=re.fullmatch(r'bytes=(\d*)-(\d*)',raw)
++ if not m or n==0:raise ValueError('Range unavailable')
++ a,b=m.groups()
++ if not a:
++  if not b or int(b)==0:raise ValueError('Range unavailable')
++  return max(0,n-int(b)),n-1,206
++ lo=int(a);hi=min(n-1,int(b)) if b else n-1
++ if lo>=n or hi<lo:raise ValueError('Range unavailable')
++ return lo,hi,206
++class LimitedServer(ThreadingHTTPServer):
++ daemon_threads=True
++ def __init__(self,*args):self.slots=threading.BoundedSemaphore(12);super().__init__(*args)
++ def process_request(self,request,address):
++  if not self.slots.acquire(blocking=False):self.shutdown_request(request);return
++  try:super().process_request(request,address)
++  except Exception:self.slots.release();raise
++ def process_request_thread(self,*a):
++  try:super().process_request_thread(*a)
++  finally:self.slots.release()
++def make_server(shelf,address='127.0.0.1',port=0):
++ req(private_ip(address),'Choose a specific loopback or RFC1918 home-network IPv4 address, never all interfaces.')
++ class Handler(BaseHTTPRequestHandler):
++  timeout=20
++  def log_message(self,*a):pass
++  def guard(self):return self.headers.get('Host')==server.host
++  def headers_common(self,code,typ,n):
++   self.send_response(code);self.send_header('Content-Type',typ);self.send_header('Content-Length',str(n))
++   self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','same-origin')
++   self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
++  def reply(self,body,code=200,typ='text/html; charset=utf-8',cookie=None,location=None,head=False):
++   self.headers_common(code,typ,len(body))
++   if cookie:self.send_header('Set-Cookie',cookie)
++   if location:self.send_header('Location',location)
++   self.end_headers()
++   if not head:self.wfile.write(body)
++  def authed(self):
++   try:
++    c=http.cookies.SimpleCookie(self.headers.get('Cookie',''))
++    return 'ghot_session' in c and secrets.compare_digest(c['ghot_session'].value,shelf.cookie)
++   except (http.cookies.CookieError,TypeError):return False
++  def login(self,error=''):
++   return page('Unlock your shelf','<p>Use the temporary key displayed on the computer hosting Home Shelf.</p><p>'+esc(error)+'</p><form method="post" action="/unlock"><input type="password" name="key" required autocomplete="off" placeholder="Shelf key"><button>Unlock</button></form><p class="muted">Trusted home Wi-Fi only. Connection is not encrypted. Never expose this service to the internet.</p>')
++  def do_POST(self):
++   if not self.guard() or self.path!='/unlock' or self.headers.get('Origin')!='http://'+server.host:return self.reply(b'Unavailable',403,'text/plain')
++   try:
++    n=int(self.headers.get('Content-Length','0'));req(0<n<=512,'Invalid form.')
++    key=urllib.parse.parse_qs(self.rfile.read(n).decode()).get('key',[''])[0]
++    if not secrets.compare_digest(key,shelf.password):return self.reply(self.login('Key did not match.'),401)
++    return self.reply(b'',303,cookie='ghot_session='+shelf.cookie+'; Path=/; HttpOnly; SameSite=Strict',location='/')
++   except (ValueError,TypeError):return self.reply(b'Invalid form',400,'text/plain')
++  def do_HEAD(self):self.get(True)
++  def do_GET(self):self.get(False)
++  def get(self,head):
++   if not self.guard():return self.reply(b'Unavailable',403,'text/plain',head=head)
++   u=urllib.parse.urlsplit(self.path)
++   if u.path=='/style':return self.reply(CSS.encode(),typ='text/css; charset=utf-8',head=head)
++   if not self.authed():return self.reply(self.login(),401,head=head)
++   if u.path=='/':
++    a=urllib.parse.parse_qs(u.query);q=a.get('q',[''])[0][:200];category=a.get('family',[''])[0]
++    if category not in CATEGORIES:category=''
++    try:offset=min(1000000,max(0,int(a.get('offset',['0'])[0])))
++    except ValueError:offset=0
++    rows,n,states=shelf.search(q,category,offset)
++    body='<p>Find music, video and pictures even when a drive is unplugged. '+('Source and archive downloads enabled for this session.' if shelf.allow_code else 'Media only in this session.')+'</p><div class="box">'
++    for alias,state in states:body+='<p><strong>'+esc(alias)+'</strong> · '+esc(state)+'</p>'
++    body+='</div><form><input name="q" value="'+esc(q)+'" placeholder="Find a file or project"><select name="family"><option value="">All shared families</option>'
++    for k in CATEGORIES:
++     if k in ('Source / text','Packages') and not shelf.allow_code:continue
++     body+='<option'+(' selected' if k==category else '')+'>'+esc(k)+'</option>'
++    body+='</select><button>Search</button></form><p class="muted">'+str(n)+' recorded results · file types inferred by extension</p>'
++    for ref,r,alias,online in rows:
++     url='/f/'+ref;typ=INLINE.get(PurePosixPath(r['rel'].lower()).suffix,'')
++     body+='<article><h2>'+esc(PurePosixPath(r['rel']).name)+'</h2><p class="muted">'+esc(alias)+' · '+esc(r['rel'])+' · '+human_size(r['size'])+'</p>'
++     if online:
++      body+='<p class="online">Drive connected · checked on open</p>'
++      # No auto-fetch of an entire shelf; click to open an individual player.
++      body+='<a href="/play/'+ref+'">Open / play</a> · ' if typ else ''
++      body+='<a href="'+url+'?download=1">Download</a>'
++     else:body+='<p class="offline">Reconnect '+esc(alias)+' to open this file</p>'
++     body+='</article>'
++    body+='<nav>'
++    for start,label in [(offset-36,'Previous'),(offset+36,'Next')]:
++     if 0<=start<n:body+='<a href="/?'+esc(urllib.parse.urlencode({'q':q,'family':category,'offset':start}))+'">'+label+'</a>'
++    body+='</nav>';return self.reply(page('Your home library',body),head=head)
++   m=re.fullmatch(r'/(f|play)/([A-Za-z0-9_-]{24})',u.path)
++   if not m:return self.reply(b'Unavailable',404,'text/plain',head=head)
++   action,ref=m.groups()
++   try:f,row=shelf.open(ref)
++   except (OSError,ValueError,sqlite3.Error):return self.reply(page('File waiting','<p>File unavailable, moved, changed, or source sharing changed. Reconnect the named drive, rescan if needed, and reload the shelf.</p><a href="/">Back to shelf</a>'),409,head=head)
++   with f:
++    name=PurePosixPath(row['rel']).name;typ=INLINE.get(PurePosixPath(name.lower()).suffix,'application/octet-stream')
++    if action=='play':
++     url='/f/'+ref;tag=('audio' if typ.startswith('audio/') else 'video' if typ.startswith('video/') else 'img' if typ.startswith('image/') else '')
++     player=('<'+tag+' controls preload="metadata" src="'+url+'"></'+tag+'>' if tag in ('audio','video') else '<img alt="'+esc(name)+'" src="'+url+'">' if tag=='img' else '<p>Download to open with your own trusted program.</p>')
++     return self.reply(page(name,'<p><a href="/">Back to shelf</a></p>'+player+'<p><a href="'+url+'?download=1">Download original</a></p><p class="muted">Playback depends on your browser and file codec. No transcoding.</p>'),head=head)
++    try:lo,hi,status=span_range(self.headers.get('Range'),row['size'])
++    except ValueError:
++     self.headers_common(416,'text/plain',0);self.send_header('Content-Range','bytes */'+str(row['size']));self.end_headers();return
++    length=max(0,hi-lo+1);download=typ=='application/octet-stream' or u.query=='download=1'
++    self.headers_common(status,'application/octet-stream' if download else typ,length);self.send_header('Accept-Ranges','bytes')
++    if status==206:self.send_header('Content-Range',f"bytes {lo}-{hi}/{row['size']}")
++    if download:self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+urllib.parse.quote(name,safe=''))
++    self.end_headers()
++    if head:return
++    f.seek(lo)
++    try:
++     while length:
++      b=f.read(min(length,CHUNK))
++      if not b:break
++      self.wfile.write(b);length-=len(b)
++    except (OSError,BrokenPipeError,ConnectionResetError):pass
++ server=LimitedServer((address,port),Handler);server.host=address+':'+str(server.server_port);return server
++def local_ips():
++ ips=set()
++ try:
++  # UDP connect chooses an interface without sending packets.
++  with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:s.connect(('192.0.2.1',9));ips.add(s.getsockname()[0])
++ except OSError:pass
++ try:ips.update(socket.gethostbyname_ex(socket.gethostname())[2])
++ except OSError:pass
++ return sorted(a for a in ips if private_ip(a) and a!='127.0.0.1')
++def main():
++ p=argparse.ArgumentParser();p.add_argument('--catalog',type=Path,default=DB);a=p.parse_args()
++ print('\nGHoT HOME SHELF · separate read-only Wi-Fi library\n')
++ if not a.catalog.exists():print('Open Workshop > My drives and catalogue one ordinary media folder first.');return
++ with contextlib.closing(db_ro(a.catalog)) as db:
++  sources=[dict(x) for x in db.execute("SELECT * FROM sources WHERE role IN ('archive','reviewable') AND EXISTS(SELECT 1 FROM scans WHERE source=sources.id AND state='complete') ORDER BY alias")]
++ if not sources:print('No reviewed archive/working sources. Catalogue an ordinary folder and review its role first.');return
++ for i,s in enumerate(sources,1):print(f"{i}. {s['alias']}  [{s['last_path']}]")
++ choices=[]
++ while True:
++  choice=input('Source number to share (Enter when done): ').strip()
++  if not choice:break
++  try:s=sources[int(choice)-1];req(1<=int(choice)<=len(sources),'Choose a valid number.')
++  except (ValueError,IndexError):print('Choose a valid source number.');continue
++  prefix=input('Relative folder inside this source (e.g. Music; . means entire scope): ').strip()
++  if not prefix:print('No folder selected.');continue
++  try:
++   share=safe_prefix(prefix)
++   if input('Share recorded files ONLY in '+s['alias']+' / '+(share or '.')+' with devices holding the temporary key? Type SHARE: ')=='SHARE':choices.append((s['id'],prefix))
++  except ValueError as e:print(e)
++ if not choices:return
++ code=input('Also allow source/text and archive downloads from these folders? Type CODE to enable; Enter = media only: ')=='CODE'
++ ips=local_ips()
++ print('Detected candidate private addresses: '+(', '.join(ips) or 'none')+'. Use ipconfig on Windows if unsure.')
++ address=input('Enter the exact PRIVATE IPv4 of your trusted home Wi-Fi (Enter = this computer only): ').strip() or '127.0.0.1'
++ req(private_ip(address),'Only specific private IPv4 or loopback allowed.')
++ if address!='127.0.0.1':req(input('Plain HTTP on trusted home Wi-Fi only. Do not port-forward or use public Wi-Fi. Type START: ')=='START','Cancelled.')
++ sh=Shelf(a.catalog,choices,code);sv=make_server(sh,address,8767)
++ print('\nOPEN: http://'+sv.host+'\nTEMPORARY KEY: '+sh.password+'\nLeave this window open. Ctrl+C stops sharing. Do not share the key publicly.',flush=True)
++ try:sv.serve_forever()
++ except KeyboardInterrupt:pass
++ finally:sv.server_close()
++if __name__=='__main__':
++ try:main()
++ except (OSError,ValueError,sqlite3.Error,KeyboardInterrupt) as ex:print('Home Shelf stopped: '+str(ex))
+--- /dev/null
++++ b/ghot/test_home_shelf.py
+@@ -0,0 +1,76 @@
++import contextlib, http.client, os, tempfile, threading, unittest
++from pathlib import Path
++from ghot_archive import connect,register,prepare_scan,scan_run
++from ghot_home import Shelf,make_server,span_range,private_ip
++from ghot_reconcile import inventory,reconcile
++class Home(unittest.TestCase):
++ def setUp(self):
++  self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
++  self.base=Path(self.temp.name);self.dbpath=self.base/'index.sqlite'
++  self.root=self.base/'ordinary';self.root.mkdir();(self.root/'Music').mkdir();(self.root/'Private').mkdir()
++  (self.root/'Music'/'demo.wav').write_bytes(b'0123456789')
++  (self.root/'Music'/'example.py').write_text('print("fixture")')
++  (self.root/'Music'/'package.zip').write_bytes(b'zip fixture')
++  (self.root/'Music'/'unsafe.html').write_text('<script>throw 1</script>')
++  (self.root/'Private'/'hidden.wav').write_bytes(b'not shared')
++  self.db=connect(self.dbpath);self.addCleanup(self.db.close)
++  self.s=register(self.db,self.root,'Blue drive','Blue','archive')
++  self.scan()
++ def scan(self,mode='hash'):
++  sid=self.s['id'];id=prepare_scan(self.db,self.root,self.s,mode);return scan_run(self.dbpath,sid,id,self.root)
++ def start(self,code=False):
++  shelf=Shelf(self.dbpath,[(self.s['id'],'Music')],code);sv=make_server(shelf);t=threading.Thread(target=sv.serve_forever,daemon=True);t.start();self.addCleanup(sv.server_close);self.addCleanup(sv.shutdown)
++  self.shelf=shelf;self.sv=sv;return shelf
++ def request(self,path,method='GET',headers=None,body=None):
++  c=http.client.HTTPConnection('127.0.0.1',self.sv.server_port,timeout=4)
++  h={'Host':self.sv.host};h.update(headers or {})
++  c.request(method,path,body=body,headers=h);r=c.getresponse();out=(r.status,dict(r.getheaders()),r.read());c.close();return out
++ def auth(self):return {'Cookie':'ghot_session='+self.shelf.cookie}
++ def refs(self):
++  rows,_,_=self.shelf.search('','',0);return {r['rel']:ref for ref,r,a,o in rows}
++ def test_unauthenticated_and_wrong_origin(self):
++  self.start()
++  r=self.request('/');self.assertEqual(r[0],401);self.assertNotIn(b'Blue drive',r[2])
++  self.assertEqual(self.request('/unlock','POST',{'Origin':'http://evil'},'key='+self.shelf.password)[0],403)
++  r=self.request('/unlock','POST',{'Origin':'http://'+self.sv.host},'key='+self.shelf.password)
++  self.assertEqual(r[0],303);self.assertIn('HttpOnly',r[1]['Set-Cookie'])
++ def test_scope_and_media_only(self):
++  self.start();r=self.request('/',headers=self.auth());self.assertIn(b'demo.wav',r[2]);self.assertNotIn(b'hidden.wav',r[2]);self.assertNotIn(b'package.zip',r[2]);self.assertNotIn(b'example.py',r[2])
++  self.assertEqual(self.request('/../Private/hidden.wav',headers=self.auth())[0],404)
++  self.assertEqual(self.request('/api',headers=self.auth())[0],404)
++ def test_range_head_and_download(self):
++  self.start();ref=self.refs()['Music/demo.wav'];path='/f/'+ref
++  h=self.auth();h['Range']='bytes=2-5';r=self.request(path,headers=h);self.assertEqual((r[0],r[2]),(206,b'2345'));self.assertEqual(r[1]['Content-Range'],'bytes 2-5/10')
++  r=self.request(path,'HEAD',self.auth());self.assertEqual(r[1]['Content-Length'],'10');self.assertEqual(r[2],b'')
++  r=self.request(path+'?download=1',headers=self.auth());self.assertEqual(r[2],b'0123456789');self.assertIn('attachment',r[1]['Content-Disposition'])
++  self.assertEqual(self.request(path,headers={**self.auth(),'Range':'bytes=500-'})[0],416)
++ def test_code_download_only(self):
++  self.start(True);r=self.refs();self.assertIn('Music/package.zip',r);ref=r['Music/unsafe.html'];ans=self.request('/f/'+ref,headers=self.auth());self.assertEqual(ans[1]['Content-Type'],'application/octet-stream');self.assertIn('attachment',ans[1]['Content-Disposition'])
++ def test_disconnected_still_indexed(self):
++  self.start();ref=self.refs()['Music/demo.wav'];self.root.rename(self.base/'unplugged')
++  r=self.request('/',headers=self.auth());self.assertIn(b'Reconnect Blue drive',r[2]);self.assertIn(b'demo.wav',r[2]);self.assertEqual(self.request('/f/'+ref,headers=self.auth())[0],409)
++ def test_metadata_change_held(self):
++  self.start();ref=self.refs()['Music/demo.wav'];(self.root/'Music'/'demo.wav').write_bytes(b'new file')
++  self.assertEqual(self.request('/f/'+ref,headers=self.auth())[0],409)
++ def test_reparse_link_held(self):
++  self.start();ref=self.refs()['Music/demo.wav'];f=self.root/'Music'/'demo.wav';f.unlink();f.symlink_to(self.root/'Private'/'hidden.wav')
++  self.assertEqual(self.request('/f/'+ref,headers=self.auth())[0],409)
++ def test_role_revoked(self):
++  self.start();ref=self.refs()['Music/demo.wav'];self.db.execute("UPDATE sources SET role='protected'");self.db.commit()
++  self.assertEqual(self.request('/f/'+ref,headers=self.auth())[0],409);self.assertNotIn(b'demo.wav',self.request('/',headers=self.auth())[2])
++  with self.assertRaises(ValueError):Shelf(self.dbpath,[(self.s['id'],'Music')])
++ def test_reconcile_move_and_other_bytes(self):
++  f=self.root/'Music'/'demo.wav';f.rename(self.root/'Music'/'renamed.wav');(self.root/'Music'/'example.py').write_text('different')
++  self.scan();v=reconcile(self.db,self.s['id']);self.assertEqual(v['counts']['not_seen'],1);self.assertEqual(v['counts']['new_location'],1);self.assertEqual(v['counts']['different_or_unverified_change'],1)
++  old=next(r for r in v['samples'] if r['type']=='not_seen');self.assertEqual(old['exact_observed_locations'],[{'source':'Blue drive','path':'Music/renamed.wav'}])
++  new=next(r for r in v['samples'] if r['type']=='new_location');self.assertEqual(new['prior_exact_paths'],['Music/demo.wav'])
++ def test_new_scan_invalidates_shared_snapshot(self):
++  self.start();ref=self.refs()['Music/demo.wav'];self.scan('catalog');self.assertEqual(self.request('/f/'+ref,headers=self.auth())[0],409)
++ def test_inventory(self):
++  r={x['kind']:x['files'] for x in inventory(self.db)};self.assertEqual(r,{'Audio':2,'Source / text':2,'Packages':1})
++  self.assertEqual(reconcile(self.db,self.s['id'])['state'],'NEED_SECOND_SCAN')
++ def test_bind_and_range_limits(self):
++  self.assertFalse(private_ip('0.0.0.0'));self.assertFalse(private_ip('8.8.8.8'));self.assertTrue(private_ip('192.168.0.2'))
++  self.assertEqual(span_range('bytes=-2',10),(8,9,206))
++  with self.assertRaises(ValueError):span_range('bytes=0-2,4-5',10)
++if __name__=='__main__':unittest.main()
+--- /dev/null
++++ b/docs/HOME-SHELF-002.md
+@@ -0,0 +1,7 @@
++# GHoT Home Shelf 002
++
++Apply after Archive Field 001. Run on a host with Python 3.
++
++Use ghot_home.py from the ghot directory. It reads the existing local catalog without changing it, serves only operator-approved folder scopes from reviewed archive/reviewable sources, and requires a temporary random key. Media MIME types are allowlisted; source/text and supported package files are optional downloads, never executed. No public exposure. Direct HTTP only on trusted private Wi-Fi; no TLS or automatic firewall changes. File path, volume, metadata and snapshot checks occur on open. No adversarial filesystem-race guarantee.
++
++The reconciliation module compares the two latest completed scans for a source and reports historical exact-byte matches, not proof of moves, and file families by extension. No source edits, deletion, extraction or organization actions. Run test_home_shelf.py with PYTHONPATH=ghot.
