@@ -1,0 +1,9 @@
+{
+  "native/toolshed/toolshed.py": "30747afc1f93c1ab1c1bbde5dd969a07e9f71495343f9a0a12432a4e2e80fe31",
+  "ancestors/CARPKEY-001-KEYRING.zip": "2c66b552f38d3888142577918d57de25ff49f430220539e43792dc22edb5c5ee",
+  "template/bridge.cjs": "6de493394d2dfe64ecfe98f5311bb347b3d4b0d23845e40b5619e483d892f849",
+  "template/build.mjs": "2cfd248ceb3bb34ffda57e8420dadc4076fb73fbc26768846e1379a56c25115c",
+  "template/TEACHME.json": "64e7285a5f70fb3065e0d46bde1f8dec90f1b15a8c251465a83d67d888d6a144",
+  "template/USEME.md": "8f9a870f025a844e219c8428790a1b80a9ff07b2500d56baadfe643e14cb2b8a",
+  "trusted-lock.json": "08caef4f98e82199fb0e488c6f34932d260007f397bcb47486554e5d7b95b16d"
+}
