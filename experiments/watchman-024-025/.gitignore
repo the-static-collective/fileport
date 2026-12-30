@@ -1,0 +1,9 @@
+watchman024/native/
+watchman025/native/
+watchman025/ancestors/
+watchman024/WATCHMAN-024-The-Living-Witness.html
+watchman025/Fileport-Relief-025.html
+**/__pycache__/
+*.zip
+*.sqlite
+*.sqlite-*

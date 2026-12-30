@@ -1,0 +1,24 @@
+{
+  "schema": "watchman.scope/v1",
+  "id": "inventory-practice",
+  "label": "Fictional village stock",
+  "marker": null,
+  "subjects": [
+    {
+      "id": "stock",
+      "label": "Checked usable tool count",
+      "kind": "count",
+      "unit": "items",
+      "locator": null
+    }
+  ],
+  "decisions": [
+    {
+      "id": "lesson",
+      "label": "Workshop lesson sized for stock",
+      "depends_on": [
+        "stock"
+      ]
+    }
+  ]
+}

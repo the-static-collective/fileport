@@ -1,0 +1,194 @@
+[
+  {
+    "repo": "ALEX.2",
+    "commit": "d209ba820c40c7a109446d4a71e2766be72eb26c",
+    "path": "alex_runtime/__init__.py",
+    "file": "native/alex/alex_runtime/__init__.py",
+    "blob": "82705baff71390af8a5145dc4acf294163436f09",
+    "sha256": "40c532eba31b31255b4056c32827ea624c385f5be8b346ed5bdea9600de03742"
+  },
+  {
+    "repo": "ALEX.2",
+    "commit": "d209ba820c40c7a109446d4a71e2766be72eb26c",
+    "path": "alex_runtime/digests.py",
+    "file": "native/alex/alex_runtime/digests.py",
+    "blob": "51ef9188a7eaf00f903f54d70ad5d24e17a8a06b",
+    "sha256": "f8029ebf13e03f6dbd6c389d65a4904cf0523da54c86d50a620463b14f9006fd"
+  },
+  {
+    "repo": "ALEX.2",
+    "commit": "d209ba820c40c7a109446d4a71e2766be72eb26c",
+    "path": "alex_runtime/dialogic_trace.py",
+    "file": "native/alex/alex_runtime/dialogic_trace.py",
+    "blob": "cb9c0d5f8ceff85bf8e416131b9c4184c66ac928",
+    "sha256": "079c4513f24754c121dab8a0452dbe53ef62ede6cf3a659159c6459e34399e33"
+  },
+  {
+    "repo": "ALEX.2",
+    "commit": "d209ba820c40c7a109446d4a71e2766be72eb26c",
+    "path": "tests/test_dialogic_trace.py",
+    "file": "native/alex/test_dialogic_trace.py",
+    "blob": "06d334b4838dc8ff8eb0e20275de4bb53088a735",
+    "sha256": "bf8c4c43e13bf65398f97e5ffaad7fcf9e47d557e7371b4e94f4ba47b9e8b72d"
+  },
+  {
+    "repo": "3rdi",
+    "commit": "0498e817abff72d0e53cd22cae3a12b69e653d9b",
+    "path": "tests/test_projection.py",
+    "file": "native/3rdi/tests/test_projection.py",
+    "blob": "24b34fe26a62f9189b5d72fce509dc3317834c2a",
+    "sha256": "8288351f434fcb85bdbfeb29e807feaf119e7815913851a6f099e294741844d7"
+  },
+  {
+    "repo": "3rdi",
+    "commit": "0498e817abff72d0e53cd22cae3a12b69e653d9b",
+    "path": "skills/3rdi/scripts/three_rdi/glyph.py",
+    "file": "native/3rdi/skills/3rdi/scripts/three_rdi/glyph.py",
+    "blob": "3c42cae91248050cb0e17bac3b3ce303607a7aad",
+    "sha256": "d679bc908bc63c5aa7534bba3cce3fd03319694f1b44038002c3905d961c83a0"
+  },
+  {
+    "repo": "3rdi",
+    "commit": "0498e817abff72d0e53cd22cae3a12b69e653d9b",
+    "path": "skills/3rdi/scripts/three_rdi/render.py",
+    "file": "native/3rdi/skills/3rdi/scripts/three_rdi/render.py",
+    "blob": "e3b50829df2ca3a60ddf114c3d74cafaffaa08c3",
+    "sha256": "6cd384ecf0bcf163fcd28c5d3b6e26f51f21cdcbd3856d1c41ef77e8aebb231d"
+  },
+  {
+    "repo": "3rdi",
+    "commit": "0498e817abff72d0e53cd22cae3a12b69e653d9b",
+    "path": "skills/3rdi/scripts/three_rdi/epistemic.py",
+    "file": "native/3rdi/skills/3rdi/scripts/three_rdi/epistemic.py",
+    "blob": "3bcf0ec4b4636ab4fd70821421847f1209e23950",
+    "sha256": "4fa5e8a8869138c99224cfbc23eb39c6a8133e2ce77aa33501b5f4979dcd67a7"
+  },
+  {
+    "repo": "3rdi",
+    "commit": "0498e817abff72d0e53cd22cae3a12b69e653d9b",
+    "path": "skills/3rdi/scripts/three_rdi/epistemic_model.py",
+    "file": "native/3rdi/skills/3rdi/scripts/three_rdi/epistemic_model.py",
+    "blob": "4c1ded8c741c67a91f5b56a271146df947518f3d",
+    "sha256": "584f5d5b0150a22cc6fe5eac4bd01b0f3cce9e84abc11d75d9987ed95bce08a0"
+  },
+  {
+    "repo": "3rdi",
+    "commit": "0498e817abff72d0e53cd22cae3a12b69e653d9b",
+    "path": "skills/3rdi/scripts/three_rdi/compile.py",
+    "file": "native/3rdi/skills/3rdi/scripts/three_rdi/compile.py",
+    "blob": "18f26ffe9e80f9656ab7e3264cceb364797af70e",
+    "sha256": "93338574aa9407a3354bbe7c54070d42b36516ffc080eaafc74d3ea9f4ac51df"
+  },
+  {
+    "repo": "3rdi",
+    "commit": "0498e817abff72d0e53cd22cae3a12b69e653d9b",
+    "path": "skills/3rdi/scripts/three_rdi/__init__.py",
+    "file": "native/3rdi/skills/3rdi/scripts/three_rdi/__init__.py",
+    "blob": "69ac90d05049b342cafc36556798a489d722e724",
+    "sha256": "cfc387c8f74f9948f939a11adc28698c939cb879a5dd69fc6e99404f1737ca5c"
+  },
+  {
+    "repo": "3rdi",
+    "commit": "0498e817abff72d0e53cd22cae3a12b69e653d9b",
+    "path": "skills/3rdi/scripts/three_rdi/model.py",
+    "file": "native/3rdi/skills/3rdi/scripts/three_rdi/model.py",
+    "blob": "368fc4828cba89555ded2d32f6fcd128a0b186ea",
+    "sha256": "0f9b9766022637565167ce6a2689f6ec2d9c6f7a15635ced93b53ce311085eb6"
+  },
+  {
+    "repo": "3rdi",
+    "commit": "0498e817abff72d0e53cd22cae3a12b69e653d9b",
+    "path": "skills/3rdi/scripts/three_rdi/formation_walk.py",
+    "file": "native/3rdi/skills/3rdi/scripts/three_rdi/formation_walk.py",
+    "blob": "3e1d3964e63c7293e3663bb153a2dd91d07df320",
+    "sha256": "d9cd630cd61d4fc3314b1705f3f7570443922823e9a666c934345dfa584f0929"
+  },
+  {
+    "repo": "3rdi",
+    "commit": "0498e817abff72d0e53cd22cae3a12b69e653d9b",
+    "path": "skills/3rdi/scripts/three_rdi/formation.py",
+    "file": "native/3rdi/skills/3rdi/scripts/three_rdi/formation.py",
+    "blob": "21db44324d1f7fdc2e5d71a6e276c6a113a1683e",
+    "sha256": "9efabf0a73f5d1beb8a92dd649cc4e3ec812a34760b6815aaf9dda727725e5ce"
+  },
+  {
+    "repo": "free-graph",
+    "commit": "5164ecd36e2456e360daa28c659d5d75d241aa39",
+    "path": "tests/test_fg.py",
+    "file": "native/graph/tests/test_fg.py",
+    "blob": "4367e72a679fd43465442788a490295f1817f2ee",
+    "sha256": "9f45a44c0cee83ddc9e5e844b8bc15e5dd3712b3ddda3f7df262b1d2df4e091a"
+  },
+  {
+    "repo": "free-graph",
+    "commit": "5164ecd36e2456e360daa28c659d5d75d241aa39",
+    "path": "specimens/wav-space-v0.public.json",
+    "file": "native/graph/specimens/wav-space-v0.public.json",
+    "blob": "435a4d937f3b20eed3e5327eda583ab536c08829",
+    "sha256": "6d53949241be9a2943a52b6f907615f0d3a1800c498d23f6e34717cdaa651892"
+  },
+  {
+    "repo": "free-graph",
+    "commit": "5164ecd36e2456e360daa28c659d5d75d241aa39",
+    "path": "specimens/bandcamp-pressure-v0.public.json",
+    "file": "native/graph/specimens/bandcamp-pressure-v0.public.json",
+    "blob": "5847d644cddb3aad20664778ac7fce5ffe29c892",
+    "sha256": "e353757cf410b5693c32741c0528c24f3fa31e788bfe09db144359f9d42af39b"
+  },
+  {
+    "repo": "free-graph",
+    "commit": "5164ecd36e2456e360daa28c659d5d75d241aa39",
+    "path": "scripts/fg_ops.py",
+    "file": "native/graph/scripts/fg_ops.py",
+    "blob": "cb80e283bb114e97e1769d149a2c52b8f79ae3a3",
+    "sha256": "2310d428f64474d4a2c100c7d5bd3be7980d8147518a5827c178a2909b7d238e"
+  },
+  {
+    "repo": "free-graph",
+    "commit": "5164ecd36e2456e360daa28c659d5d75d241aa39",
+    "path": "scripts/__init__.py",
+    "file": "native/graph/scripts/__init__.py",
+    "blob": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "repo": "free-graph",
+    "commit": "5164ecd36e2456e360daa28c659d5d75d241aa39",
+    "path": "scripts/fg.py",
+    "file": "native/graph/scripts/fg.py",
+    "blob": "86f0bfd66fb50badfa8219fe5093bd0513887b6f",
+    "sha256": "c7c72ef4baaad60d173877c91d68d64735960ac54039377b7171c2cdccd4688d"
+  },
+  {
+    "repo": "free-graph",
+    "commit": "5164ecd36e2456e360daa28c659d5d75d241aa39",
+    "path": "scripts/fg_core.py",
+    "file": "native/graph/scripts/fg_core.py",
+    "blob": "bd4e75b55b91bb199de65d26bbd888662a65495d",
+    "sha256": "414ccbf8558ff6d8109c7595570822fe7ab9a93a4a3f33ba8f50830977bb26dc"
+  },
+  {
+    "repo": "MOTIF",
+    "commit": "9292675a28175eb481bdce260d92ff3307daaf25",
+    "path": "experiments/genius007/foundry.py",
+    "file": "native/motif/foundry.py",
+    "blob": "c804a1249217da8e865a40c63666882c617f3b8b",
+    "sha256": "b8b150bb58e4d3cb4e9d0b509ca9f84d70bf0206551569bced169ae51c84f0a7"
+  },
+  {
+    "repo": "MOTIF",
+    "commit": "9292675a28175eb481bdce260d92ff3307daaf25",
+    "path": "experiments/genius007/test_foundry.py",
+    "file": "native/motif/test_foundry.py",
+    "blob": "c38e98632435f206f91f61a6efb002d85d28f033",
+    "sha256": "b89d71631b1c3e7181e8a567720a0239c6f30c0909a33a268138946af548496b"
+  },
+  {
+    "repo": "MOTIF",
+    "commit": "9292675a28175eb481bdce260d92ff3307daaf25",
+    "path": "experiments/genius007/benchmark.py",
+    "file": "native/motif/benchmark.py",
+    "blob": "c0709828a6d0dff7ffc53dab8c880a107684225c",
+    "sha256": "b7417f3b44fdbca17f2fdc3174a4ac12430d51cb8123f2c2488be63ab55374b0"
+  }
+]

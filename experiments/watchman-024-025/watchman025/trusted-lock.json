@@ -1,0 +1,42 @@
+{
+  "schema": "static.toolshed.catalog/v1",
+  "source_commit": "ef102e8a2739ccffec4c87cba95cbc9b53672cde",
+  "runtime": "node v24.24.0",
+  "apps": {
+    "fileport-duplicate-relief": {
+      "releases": {
+        "001": {
+          "label": "Human Terminal native duplicate relief 001",
+          "inputs": [
+            {
+              "source": "bridge.cjs",
+              "path": "bridge.cjs",
+              "sha256": "6de493394d2dfe64ecfe98f5311bb347b3d4b0d23845e40b5619e483d892f849"
+            },
+            {
+              "source": "build.mjs",
+              "path": "build.mjs",
+              "sha256": "2cfd248ceb3bb34ffda57e8420dadc4076fb73fbc26768846e1379a56c25115c"
+            },
+            {
+              "source": "TEACHME.json",
+              "path": "TEACHME.json",
+              "sha256": "64e7285a5f70fb3065e0d46bde1f8dec90f1b15a8c251465a83d67d888d6a144"
+            },
+            {
+              "source": "USEME.md",
+              "path": "USEME.md",
+              "sha256": "8f9a870f025a844e219c8428790a1b80a9ff07b2500d56baadfe643e14cb2b8a"
+            },
+            {
+              "source": "living-lexicon.js",
+              "path": "living-lexicon.js",
+              "sha256": "35823f8a162b752ffb52b033267199593d84f229ac218e65d4cfc0db91f05f24"
+            }
+          ],
+          "output_sha256": "9ed3e556ce372beb15798323c546e4db0393198ad572d23a600955030597e41b"
+        }
+      }
+    }
+  }
+}
